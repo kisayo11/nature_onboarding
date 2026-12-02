@@ -50,3 +50,15 @@ export function lookupAccessEmployee(data) {
 export function submitAccessSignature(data) {
   return request(data)
 }
+
+export function bootstrapReviewPortal(pin) {
+  return request({ action: 'reviewBootstrap', pin })
+}
+
+export function submitReviewItems(pin, items) {
+  return request({ action: 'reviewSubmit', pin, items })
+}
+
+export function retryPendingReviewItems(pin) {
+  return request({ action: 'reviewRetryPending', pin, source: '웹 포털' })
+}

@@ -4,6 +4,7 @@ import MobileSignView from './components/MobileSignView'
 import OjtGuideModal, { OjtGuideSection } from './components/OjtGuideModal'
 import RegistrationForm from './components/RegistrationForm'
 import AccessSignatureView from './components/AccessSignatureView'
+import ReviewPortal from './components/ReviewPortal'
 import { GOOGLE_APPS_SCRIPT_URL } from './config/api'
 
 const App = () => {
@@ -28,6 +29,8 @@ const App = () => {
       setView('register')
     } else if (viewParam === 'access-signature') {
       setView('access-signature')
+    } else if (viewParam === 'review') {
+      setView('review')
     } else {
       setView('admin')
     }
@@ -56,6 +59,10 @@ const App = () => {
 
   if (view === 'access-signature') {
     return <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} />
+  }
+
+  if (view === 'review') {
+    return <ReviewPortal />
   }
 
   if (view === 'self-service') {

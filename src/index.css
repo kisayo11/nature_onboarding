@@ -1949,3 +1949,262 @@ body {
         flex: 1;
     }
 }
+
+/* --- Review Team Portal (?view=review) --- */
+.review-login-wrap {
+    max-width: 440px;
+    margin: 4rem auto;
+    padding: 0 1.25rem;
+}
+
+.review-login-card {
+    text-align: center;
+    padding: 2rem;
+}
+
+.review-error {
+    color: #DC2626;
+    font-size: 0.9rem;
+    margin-bottom: 1rem;
+    font-weight: 600;
+}
+
+.review-header {
+    max-width: 1040px;
+}
+
+.review-top-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.65rem;
+    margin-top: 1.25rem;
+}
+
+.review-top-links a {
+    text-decoration: none;
+}
+
+.review-page {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 0 1.25rem;
+}
+
+.review-card {
+    padding: 1.75rem;
+    margin-bottom: 1.5rem;
+}
+
+.review-card:hover {
+    transform: none;
+}
+
+.review-card h2 {
+    font-size: 1.25rem;
+    color: #0F766E;
+    margin-bottom: 1rem;
+}
+
+.review-type-group {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1.25rem;
+    flex-wrap: wrap;
+}
+
+.review-type-btn {
+    flex: 1;
+    min-width: 110px;
+    padding: 0.65rem 1rem;
+    border-radius: 10px;
+    border: 1.5px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #475569;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.review-type-btn.active {
+    background: #0F766E;
+    border-color: #0F766E;
+    color: #FFFFFF;
+}
+
+.review-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.9rem;
+}
+
+.review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.75rem;
+    margin-top: 1.25rem;
+}
+
+.review-queue {
+    margin-top: 1.25rem;
+    padding: 1rem;
+    border-radius: 12px;
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+}
+
+.review-queue-title {
+    font-weight: 700;
+    color: #0F766E;
+    margin-bottom: 0.5rem;
+    font-size: 0.92rem;
+}
+
+.review-queue ul {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.review-queue li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.65rem;
+    background: #FFFFFF;
+    border-radius: 8px;
+    border: 1px solid #E2E8F0;
+    font-size: 0.9rem;
+}
+
+.review-remove-btn {
+    border: none;
+    background: #FEE2E2;
+    color: #B91C1C;
+    padding: 0.25rem 0.6rem;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.review-notice {
+    margin-top: 1rem;
+    padding: 0.8rem 1rem;
+    border-radius: 10px;
+    background: #ECFDF5;
+    border: 1px solid #A7F3D0;
+    color: #065F46;
+    font-weight: 600;
+    font-size: 0.92rem;
+}
+
+.review-list-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.review-list-header h2 {
+    margin-bottom: 0;
+}
+
+.review-table-wrap {
+    overflow-x: auto;
+    border-radius: 12px;
+    border: 1px solid #E2E8F0;
+    background: #FFFFFF;
+}
+
+.review-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+    min-width: 680px;
+}
+
+.review-table th,
+.review-table td {
+    padding: 0.7rem 0.75rem;
+    border-bottom: 1px solid #E2E8F0;
+    text-align: left;
+    vertical-align: middle;
+}
+
+.review-table th {
+    background: #F1F5F9;
+    color: #334155;
+    font-weight: 700;
+}
+
+.review-table tr.is-missing td {
+    background: #FEF2F2;
+}
+
+.review-badge {
+    display: inline-block;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.review-badge.done {
+    background: #DCFCE7;
+    color: #166534;
+}
+
+.review-badge.missing {
+    background: #FEE2E2;
+    color: #991B1B;
+}
+
+.review-badge.warn {
+    background: #FEF9C3;
+    color: #854D0E;
+}
+
+.review-doc-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.review-doc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.22rem 0.55rem;
+    border-radius: 8px;
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    font-size: 0.8rem;
+}
+
+.review-doc-chip a {
+    color: #0F766E;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.review-doc-chip a:hover {
+    text-decoration: underline;
+}
+
+.review-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.35rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid #FCA5A5;
+    background: #FFFFFF;
+    color: #B91C1C;
+    font-weight: 700;
+    font-size: 0.82rem;
+    cursor: pointer;
+}

@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import vm from 'node:vm'
+
+const source = fs.readFileSync(new URL('../backend_script.js', import.meta.url), 'utf8')
+const context = { Date, Math, Number, String, Array, Object, RegExp, Error, JSON, isNaN }
+vm.createContext(context)
+vm.runInContext(source, context)
+
+// 1. previousWeekdayIso (주말 건너뛰기 및 월·연 경계)
+assert.equal(context.previousWeekdayIso('2026-01-12'), '2026-01-09') // 월 -> 금
+assert.equal(context.previousWeekdayIso('2026-01-16'), '2026-01-15') // 금 -> 목
+assert.equal(context.previousWeekdayIso('2026-01-31'), '2026-01-30') // 토 -> 금
+assert.equal(context.previousWeekdayIso('2026-02-01'), '2026-01-30') // 일 -> 금
+assert.equal(context.previousWeekdayIso('2026-03-02'), '2026-02-27') // 월초 월 -> 전월 금
+assert.equal(context.previousWeekdayIso('2026-01-01'), '2025-12-31') // 연초 목 -> 전년 말 수
+assert.equal(context.previousWeekdayIso(''), '')
+
+// 2. normalizeReviewType
+assert.equal(context.normalizeReviewType('입사'), '입사')
+assert.equal(context.normalizeReviewType('접근권한 부여'), '입사')
+assert.equal(context.normalizeReviewType('퇴사'), '퇴사')
+assert.equal(context.normalizeReviewType('접근권한 말소'), '퇴사')
+assert.equal(context.normalizeReviewType('변경'), '변경')
+assert.equal(context.normalizeReviewType('부서변경'), '변경')
+assert.equal(context.normalizeReviewType('기타'), '')
+
+// 3. formatIsoDate
+assert.equal(context.formatIsoDate('2026. 1. 2'), '2026-01-02')
+assert.equal(context.formatIsoDate('2026-12-05'), '2026-12-05')
+assert.equal(context.formatIsoDate('invalid'), '')
+
+// 4. assertReviewPin (보안 경계 검증)
+context.loadConfig = () => ({ REVIEW_PIN: '' })
+assert.throws(() => context.assertReviewPin('123456'), /설정되지 않았습니다/)
+
+context.loadConfig = () => ({ REVIEW_PIN: '482910' })
+assert.throws(() => context.assertReviewPin('000000'), /올바르지 않습니다/)
+assert.throws(() => context.assertReviewPin(''), /올바르지 않습니다/)
+assert.doesNotThrow(() => context.assertReviewPin('482910'))
+assert.doesNotThrow(() => context.assertReviewPin(' 482910 '))
+
+console.log('All review automation logic checks passed.')

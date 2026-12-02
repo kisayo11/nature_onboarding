@@ -5,6 +5,16 @@ const OJT_SPREADSHEET_ID = "1VeROZKInmmQR1wcpDPjSEPSqvZq5qlNvno1X7267OKg";
 const REGISTRATION_SPREADSHEET_ID = "1YsuqFN43YXJCYjIlIkGsPAJPAcRTUGEtMWe2E-DUy_U";
 const REGISTRATION_SHEET = "설문지 응답 시트1";
 const DRIVE_ROOT_FOLDER_ID = "1fOCZbxN4xAy9bcgTweHk0sd2wvlT4G9J";
+const CHONGMU_FOLDER_ID = "1N1LOadSe7rvNXMx1Ad60Qibn3a_yOYE5";
+const REVIEW_FOLDER_NAME = "심사팀_월별입퇴사서류";
+const REVIEW_SPREADSHEET_NAME = "심사팀_입퇴사서류_발급대장";
+const REVIEW_REQUEST_SHEET = "서류발급";
+const REVIEW_SHARE_EMAIL = "Leesr0420@gmail.com";
+const REVIEW_BATCH_SIZE = 10;
+const REVIEW_HEADERS = [
+  "구분", "이름", "부서", "직종", "기준일", "요청일",
+  "상태", "서명등록링크", "개인정보동의서", "보안/정보보호서약", "접근권한요청서", "비고"
+];
 const ACCESS_SPREADSHEET_ID = "1jA0_xY3LQJjpaIJcfp7o7IxcSEbmLdGHlkSviNvECD4";
 const ACCESS_TEMPLATE_ID = "1jc5Ez2votn4uItriaLUJrbq7vnJZK1mdxKNHwU6De2E";
 const EDUCATION_ROOT_FOLDER_ID = "1QboVZaNAR7altzSLrmCLCIgVaPzlsyyA";
@@ -73,6 +83,8 @@ function onOpen() {
     .addItem("접근권한 서명 상태 갱신", "refreshAccessSignatureStatuses")
     .addItem("2025년 접근권한 통합문서 생성", "generateAccessRequests2025")
     .addItem("2026년 접근권한 통합문서 생성", "generateAccessRequests2026")
+    .addSeparator()
+    .addItem("심사팀 전용 폴더·시트 초기 세팅", "setupReviewTeamWorkspace")
     .addToUi();
 }
 
@@ -104,9 +116,12 @@ function initializeAllSheets() {
       ["SLACK_WEBHOOK_URL", "", "Slack Incoming Webhook URL"],
       ["ENABLE_COMPLETION_SMS", "FALSE", "제출 완료 SMS 사용 여부(TRUE/FALSE)"],
       ["ON_SMS_TEMPLATE", "[네이처요양병원] {이름}님, 입사 서류 작성이 완료되었습니다. {링크}", "입사 완료 문자"],
-      ["OFF_SMS_TEMPLATE", "[네이처요양병원] {이름}님, 퇴사 서류 작성이 완료되었습니다. {링크}", "퇴사 완료 문자"]
+      ["OFF_SMS_TEMPLATE", "[네이처요양병원] {이름}님, 퇴사 서류 작성이 완료되었습니다. {링크}", "퇴사 완료 문자"],
+      ["REVIEW_PIN", "", "심사팀 서류발급 웹/시트 접속 PIN (필수 설정)"]
     ];
     configSheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+  } else {
+    ensureConfigKey(configSheet, "REVIEW_PIN", "", "심사팀 서류발급 웹/시트 접속 PIN (필수 설정)");
   }
   configSheet.setFrozenRows(1);
 }
@@ -594,6 +609,9 @@ function doPost(e) {
     if (data.action === "saveSignatureOnly") return saveSignatureOnly(data);
     if (data.action === "sendSmsLink") return sendSmsLink(data);
     if (data.action === "registerEmployee") return registerEmployee(data);
+    if (data.action === "reviewBootstrap") return reviewBootstrapResponse(data);
+    if (data.action === "reviewSubmit") return reviewSubmitResponse(data);
+    if (data.action === "reviewRetryPending") return reviewRetryPendingResponse(data);
     return processSubmission(data);
   } catch (error) {
     return errorResponse(error);
@@ -751,7 +769,10 @@ function findAccessEmployee(name, dept) {
 function findSignatureRegistrationEmployee(name, dept, birthKey) {
   const accessLookup = findAccessEmployee(name, dept);
   const privacyLookup = findPrivacyConsentEmployee(name, dept);
-  const departmentMatches = accessLookup.matches.length ? accessLookup.matches : privacyLookup.matches;
+  const reviewLookup = findReviewSheetEmployee(name, dept);
+  const departmentMatches = accessLookup.matches.length
+    ? accessLookup.matches
+    : (privacyLookup.matches.length ? privacyLookup.matches : reviewLookup.matches);
   const matches = departmentMatches.filter(function (record) {
     return !record.birthKey || record.birthKey === birthKey;
   });
@@ -761,7 +782,7 @@ function findSignatureRegistrationEmployee(name, dept, birthKey) {
     departmentMatches: departmentMatches,
     accessRecords: accessRecords,
     accessNameMatches: accessLookup.nameMatches,
-    nameMatches: accessLookup.nameMatches.concat(privacyLookup.nameMatches)
+    nameMatches: accessLookup.nameMatches.concat(privacyLookup.nameMatches, reviewLookup.nameMatches)
   };
 }
 
@@ -770,14 +791,12 @@ function findPrivacyConsentEmployee(name, dept) {
   const targetDept = normalizeDepartment(dept);
   const birthIndex = buildPrivacyEmployeeBirthIndex();
   const records = [];
-  ["2025", "2026"].forEach(function (year) {
-    buildPrivacyConsentRoster(year).forEach(function (record) {
-      const employeeBirth = birthIndex.byEmployee[employeeKey(record.name, record.dept)] || "";
-      const nameBirths = birthIndex.byName[normalizePersonName(record.name)] || [];
-      record.birthKey = record.birthKey || employeeBirth || (nameBirths.length === 1 ? nameBirths[0] : "");
-      record.sourceType = "privacy";
-      records.push(record);
-    });
+  buildPrivacyConsentRoster("").forEach(function (record) {
+    const employeeBirth = birthIndex.byEmployee[employeeKey(record.name, record.dept)] || "";
+    const nameBirths = birthIndex.byName[normalizePersonName(record.name)] || [];
+    record.birthKey = record.birthKey || employeeBirth || (nameBirths.length === 1 ? nameBirths[0] : "");
+    record.sourceType = "privacy";
+    records.push(record);
   });
   const nameMatches = deduplicatePrivacyConsentRoster(records).filter(function (record) {
     return normalizePersonName(record.name) === targetName;
@@ -1005,10 +1024,14 @@ function safeSyncAccessRequest(data, isOffboarding, signatureUrl, timestamp) {
   }
 }
 
-function syncAccessRequest(data, isOffboarding, signatureUrl, timestamp) {
-  const eventDate = isOffboarding ? data.resignDate : data.hireDate;
+function syncAccessRequest(data, isOffboarding, signatureUrl, timestamp, options) {
+  options = options || {};
+  const actionType = options.actionType || (isOffboarding ? "말소" : "부여");
+  const isChange = actionType === "변경";
+  const isRevoke = actionType === "말소";
+  const eventDate = options.eventDate || (isRevoke ? data.resignDate : data.hireDate);
   const dateParts = accessDateParts(eventDate);
-  if (!dateParts) throw new Error(isOffboarding ? "퇴사일을 확인할 수 없습니다." : "입사일을 확인할 수 없습니다.");
+  if (!dateParts) throw new Error(isRevoke ? "퇴사일을 확인할 수 없습니다." : (isChange ? "변경일을 확인할 수 없습니다." : "입사일을 확인할 수 없습니다."));
 
   const spreadsheet = SpreadsheetApp.openById(ACCESS_SPREADSHEET_ID);
   const sheet = getOrCreateAccessYearSheet(spreadsheet, dateParts.year);
@@ -1019,17 +1042,17 @@ function syncAccessRequest(data, isOffboarding, signatureUrl, timestamp) {
     : [];
   const targetName = normalizePersonName(data.name);
   const targetDept = normalizeDepartment(data.dept || data.department);
-  const requestType = isOffboarding ? "접근권한 말소" : "접근권한 부여";
-  const reason = isOffboarding ? "퇴사" : "입사";
+  const requestType = "접근권한 " + actionType;
+  const reason = isRevoke ? "퇴사" : (isChange ? "부서변경" : "입사");
   const dateKey = dateParts.key;
   let rowNumber = 0;
 
   for (let i = 0; i < values.length; i++) {
     const row = values[i];
     if (normalizePersonName(row[1]) !== targetName || normalizeDepartment(row[7]) !== targetDept) continue;
-    if (String(row[2] || "").indexOf(isOffboarding ? "말소" : "부여") === -1) continue;
+    if (String(row[2] || "").indexOf(actionType) === -1) continue;
     if (String(row[3] || "").indexOf(reason) === -1) continue;
-    const existingDate = accessDateParts(row[12] || (isOffboarding ? row[5] : row[4]));
+    const existingDate = accessDateParts(row[12] || (isRevoke ? row[5] : row[4]));
     if (existingDate && existingDate.key === dateKey) {
       rowNumber = i + 2;
       break;
@@ -1037,7 +1060,7 @@ function syncAccessRequest(data, isOffboarding, signatureUrl, timestamp) {
   }
 
   const displayDate = `${dateParts.year}. ${dateParts.month}. ${dateParts.day}.`;
-  const requestDateParts = accessDateParts(timestamp) || dateParts;
+  const requestDateParts = accessDateParts(options.requestDate || timestamp) || dateParts;
   const requestDisplayDate = `${requestDateParts.year}. ${requestDateParts.month}. ${requestDateParts.day}.`;
   const requesterName = accessRequesterNameForDate(requestDisplayDate);
   const department = canonicalAccessDepartment(data.dept || data.department);
@@ -1047,13 +1070,14 @@ function syncAccessRequest(data, isOffboarding, signatureUrl, timestamp) {
     const value = Number(String(row[0] || "").replace(/[^0-9]/g, ""));
     return isNaN(value) ? max : Math.max(max, value);
   }, 0) + 1;
+  const hireColValue = isRevoke ? "" : (isChange && options.memo ? `${displayDate} (${options.memo})` : displayDate);
   const newRow = [
     nextSequence,
     data.name,
     requestType,
     reason,
-    isOffboarding ? "" : displayDate,
-    isOffboarding ? displayDate : "",
+    hireColValue,
+    isRevoke ? displayDate : "",
     data.job || "",
     department,
     data.position || "",
@@ -2217,7 +2241,7 @@ function buildPrivacyConsentRoster(year) {
     const sheet = spreadsheet.getSheetByName(source.sheetName);
     if (!sheet || sheet.getLastRow() < 2) return;
     readPrivacyRosterSheet(sheet, source.employmentStatus).forEach(function (record) {
-      if (record.year === year) result.push(record);
+      if (!year || record.year === year) result.push(record);
     });
   });
   return result;
@@ -2817,4 +2841,852 @@ function loadOjtTab(ss, sheetName, target, mapper) {
   for (let i = 1; i < rows.length; i++) {
     if (rows[i][0] || rows[i][1]) target.push(mapper(rows[i]));
   }
+}
+
+/* ================= 심사팀 월별 입·퇴사 서류 자동 발급 ================= */
+
+function ensureConfigKey(sheet, key, defaultValue, description) {
+  const rows = sheet.getDataRange().getDisplayValues();
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || "").trim() === key) return;
+  }
+  sheet.appendRow([key, defaultValue, description || ""]);
+}
+
+function assertReviewPin(pin) {
+  const expected = String(loadConfig().REVIEW_PIN || "").trim();
+  if (!expected) {
+    throw new Error("심사팀 접속 PIN이 설정되지 않았습니다. 관리자에게 '심사팀 전용 폴더·시트 초기 세팅' 실행을 요청해 주세요.");
+  }
+  if (String(pin || "").trim() !== expected) {
+    throw new Error("접속 PIN이 올바르지 않습니다.");
+  }
+}
+
+function setupReviewTeamWorkspace() {
+  const workspace = getOrCreateReviewWorkspace();
+  const configSheet = getSpreadsheet().getSheetByName(CONFIG_SHEET);
+  let pin = String(loadConfig().REVIEW_PIN || "").trim();
+  if (!pin && configSheet) {
+    pin = String(Math.floor(100000 + Math.random() * 900000));
+    const rows = configSheet.getDataRange().getDisplayValues();
+    let updated = false;
+    for (let i = 0; i < rows.length; i++) {
+      if (String(rows[i][0] || "").trim() === "REVIEW_PIN") {
+        configSheet.getRange(i + 1, 2).setValue(pin);
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) configSheet.appendRow(["REVIEW_PIN", pin, "심사팀 서류발급 웹/시트 접속 PIN (필수 설정)"]);
+  }
+
+  try {
+    SpreadsheetApp.getUi().alert(
+      "심사팀 전용 세팅 완료",
+      "전용 폴더: " + workspace.folder.getUrl() +
+      "\n전용 시트: " + workspace.spreadsheet.getUrl() +
+      "\n공유 대상: " + REVIEW_SHARE_EMAIL +
+      "\n접속 PIN: " + (pin || "(솔라피&슬랙 설정 시트 확인)"),
+      SpreadsheetApp.getUi().ButtonSet.OK
+    );
+  } catch (ignored) {}
+  return { folderUrl: workspace.folder.getUrl(), sheetUrl: workspace.spreadsheet.getUrl(), pin: pin };
+}
+
+function getReviewWorkspaceIfExists() {
+  const props = PropertiesService.getScriptProperties();
+  const folderId = props.getProperty("REVIEW_FOLDER_ID");
+  const sheetId = props.getProperty("REVIEW_SPREADSHEET_ID");
+  if (!folderId || !sheetId) return null;
+  try {
+    const folder = DriveApp.getFolderById(folderId);
+    const spreadsheet = SpreadsheetApp.openById(sheetId);
+    const sheet = spreadsheet.getSheetByName(REVIEW_REQUEST_SHEET);
+    if (!sheet) return null;
+    return { folder: folder, spreadsheet: spreadsheet, sheet: sheet };
+  } catch (error) {
+    Logger.log("심사팀 워크스페이스 조회 실패: " + error);
+    return null;
+  }
+}
+
+function getOrCreateReviewWorkspace() {
+  const existing = getReviewWorkspaceIfExists();
+  if (existing) {
+    ensureReviewSheetLayout(existing.sheet);
+    return existing;
+  }
+
+  const parent = DriveApp.getFolderById(CHONGMU_FOLDER_ID);
+  const folder = getOrCreateFolder(parent, REVIEW_FOLDER_NAME);
+  try { folder.addEditor(REVIEW_SHARE_EMAIL); } catch (error) { Logger.log("심사팀 폴더 공유 확인: " + error); }
+
+  let spreadsheet = null;
+  const files = folder.getFilesByName(REVIEW_SPREADSHEET_NAME);
+  while (files.hasNext()) {
+    const file = files.next();
+    if (file.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      spreadsheet = SpreadsheetApp.openById(file.getId());
+      break;
+    }
+  }
+  if (!spreadsheet) {
+    spreadsheet = SpreadsheetApp.create(REVIEW_SPREADSHEET_NAME);
+    DriveApp.getFileById(spreadsheet.getId()).moveTo(folder);
+    spreadsheet.getSheets()[0].setName(REVIEW_REQUEST_SHEET);
+  }
+  const sheet = ensureSheet(spreadsheet, REVIEW_REQUEST_SHEET, REVIEW_HEADERS);
+  ensureReviewSheetLayout(sheet);
+
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty("REVIEW_FOLDER_ID", folder.getId());
+  props.setProperty("REVIEW_SPREADSHEET_ID", spreadsheet.getId());
+  return { folder: folder, spreadsheet: spreadsheet, sheet: sheet };
+}
+
+function ensureReviewSheetLayout(sheet) {
+  sheet.getRange(1, 1, 1, REVIEW_HEADERS.length).setValues([REVIEW_HEADERS])
+    .setBackground("#0F766E")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold")
+    .setHorizontalAlignment("center");
+  sheet.setFrozenRows(1);
+  [75, 95, 120, 110, 105, 105, 95, 220, 125, 135, 125, 250].forEach(function (width, index) {
+    sheet.setColumnWidth(index + 1, width);
+  });
+  const typeRule = SpreadsheetApp.newDataValidation().requireValueInList(["입사", "퇴사", "변경"], true).setAllowInvalid(false).build();
+  if (sheet.getMaxRows() >= 2) {
+    sheet.getRange(2, 1, sheet.getMaxRows() - 1, 1).setDataValidation(typeRule);
+  }
+}
+
+function reviewBootstrapResponse(data) {
+  assertReviewPin(data.pin);
+  const workspace = getOrCreateReviewWorkspace();
+  const publicEmployees = buildReviewEmployeeCatalog().map(function (emp) {
+    return {
+      name: emp.name,
+      dept: emp.dept,
+      job: emp.job,
+      status: emp.status,
+      hireDate: emp.hireDate,
+      resignDate: emp.resignDate
+    };
+  });
+  return jsonResponse({
+    result: "success",
+    sheetUrl: workspace.spreadsheet.getUrl(),
+    folderUrl: workspace.folder.getUrl(),
+    signatureUrl: PRIVACY_SIGNATURE_URL,
+    employees: publicEmployees,
+    rows: readReviewSheetRowsForClient(workspace.sheet)
+  });
+}
+
+function reviewSubmitResponse(data) {
+  assertReviewPin(data.pin);
+  const items = Array.isArray(data.items) ? data.items : [];
+  if (!items.length) throw new Error("발급할 대상자를 1명 이상 추가해 주세요.");
+
+  const workspace = getOrCreateReviewWorkspace();
+  const sheet = workspace.sheet;
+  const targetRowNumbers = [];
+  const existingValues = sheet.getLastRow() >= 2
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getDisplayValues()
+    : [];
+  const extraMetaByRow = {};
+
+  items.forEach(function (item) {
+    const type = normalizeReviewType(item.type);
+    const name = String(item.name || "").trim();
+    const effectiveIso = formatIsoDate(item.effectiveDate);
+    if (!type || !name || !effectiveIso) {
+      throw new Error("구분(입사/퇴사/변경), 이름, 기준일은 필수입니다.");
+    }
+    const requestIso = formatIsoDate(item.requestDate) || previousWeekdayIso(effectiveIso);
+    const dept = String(item.dept || "").trim();
+    const job = String(item.job || "").trim();
+    const memo = String(item.memo || "").trim();
+
+    let rowNumber = 0;
+    for (let i = 0; i < existingValues.length; i++) {
+      if (normalizeReviewType(existingValues[i][0]) === type &&
+          normalizePersonName(existingValues[i][1]) === normalizePersonName(name) &&
+          formatIsoDate(existingValues[i][4]) === effectiveIso &&
+          String(existingValues[i][6] || "").trim() !== "발급완료") {
+        rowNumber = i + 2;
+        break;
+      }
+    }
+
+    if (!rowNumber) {
+      rowNumber = Math.max(sheet.getLastRow() + 1, 2);
+      sheet.getRange(rowNumber, 1, 1, 6).setValues([[type, name, dept, job, effectiveIso, requestIso]]);
+      if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
+      existingValues.push([type, name, dept, job, effectiveIso, requestIso, ""]);
+    } else {
+      sheet.getRange(rowNumber, 3, 1, 4).setValues([[dept || existingValues[rowNumber - 2][2], job || existingValues[rowNumber - 2][3], effectiveIso, requestIso]]);
+      if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
+    }
+
+    targetRowNumbers.push(rowNumber);
+    extraMetaByRow[rowNumber] = {
+      birthKey: privacyBirthKey(item.birth),
+      phone: String(item.phone || "").trim(),
+      memo: memo
+    };
+  });
+
+  SpreadsheetApp.flush();
+  const processed = processReviewSheetRows(workspace, targetRowNumbers, extraMetaByRow, "웹 포털");
+  return jsonResponse({
+    result: "success",
+    summary: processed.summary,
+    remaining: processed.remaining,
+    sheetUrl: workspace.spreadsheet.getUrl(),
+    folderUrl: workspace.folder.getUrl(),
+    rows: readReviewSheetRowsForClient(workspace.sheet)
+  });
+}
+
+function reviewRetryPendingResponse(data) {
+  assertReviewPin(data.pin);
+  const workspace = getOrCreateReviewWorkspace();
+  const processed = processReviewSheetRows(workspace, null, {}, String(data.source || "시트 메뉴"));
+  return jsonResponse({
+    result: "success",
+    summary: processed.summary,
+    remaining: processed.remaining,
+    sheetUrl: workspace.spreadsheet.getUrl(),
+    folderUrl: workspace.folder.getUrl(),
+    rows: readReviewSheetRowsForClient(workspace.sheet)
+  });
+}
+
+function processReviewSheetRows(workspace, targetRowNumbers, extraMetaByRow, actorLabel) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("다른 서류 발급 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.");
+  try {
+    const sheet = workspace.sheet;
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) {
+      return { summary: { issued: 0, missingSig: 0, failed: 0, skipped: 0 }, remaining: 0 };
+    }
+
+    const displayRows = sheet.getRange(2, 1, lastRow - 1, REVIEW_HEADERS.length).getDisplayValues();
+    const targetSet = targetRowNumbers ? {} : null;
+    if (targetRowNumbers) targetRowNumbers.forEach(function (n) { targetSet[n] = true; });
+
+    const queue = [];
+    for (let i = 0; i < displayRows.length; i++) {
+      const rowNumber = i + 2;
+      if (targetSet && !targetSet[rowNumber]) continue;
+      const row = displayRows[i];
+      const name = String(row[1] || "").trim();
+      const status = String(row[6] || "").trim();
+      if (!name) continue;
+      if (!targetSet && status === "발급완료") continue;
+      queue.push({ rowNumber: rowNumber, row: row });
+    }
+
+    const batch = queue.slice(0, REVIEW_BATCH_SIZE);
+    const remaining = Math.max(0, queue.length - batch.length);
+    if (!batch.length) {
+      return { summary: { issued: 0, missingSig: 0, failed: 0, skipped: 0 }, remaining: 0 };
+    }
+
+    const catalogIndex = buildReviewEmployeeLookupIndex();
+    const birthIndex = buildPrivacyEmployeeBirthIndex();
+    const onboardingIndex = buildExistingOnboardingDocIndex();
+    const offboardingIndex = buildExistingOffboardingDocIndex();
+    const ruleSheet = ensureAccessRuleSheet();
+
+    const prepared = batch.map(function (entry) {
+      const row = entry.row;
+      const extra = (extraMetaByRow && extraMetaByRow[entry.rowNumber]) || {};
+      const type = normalizeReviewType(row[0]);
+      const name = String(row[1] || "").trim();
+      const catalogMatch = findCatalogEmployee(catalogIndex, name, row[2]);
+      const dept = String(row[2] || (catalogMatch ? catalogMatch.dept : "") || "").trim();
+      const job = String(row[3] || (catalogMatch ? catalogMatch.job : "") || "").trim();
+      const effectiveIso = formatIsoDate(row[4]);
+      const requestIso = formatIsoDate(row[5]) || (effectiveIso ? previousWeekdayIso(effectiveIso) : "");
+      const empBirth = birthIndex.byEmployee[employeeKey(name, dept)] || "";
+      const nameBirths = birthIndex.byName[normalizePersonName(name)] || [];
+      const birthKey = extra.birthKey || (catalogMatch ? catalogMatch.birthKey : "") || empBirth || (nameBirths.length === 1 ? nameBirths[0] : "");
+      const phone = extra.phone || (catalogMatch ? catalogMatch.phone : "") || findPhoneByNameAndBirth(name, birthKey);
+      const rawNote = String(row[11] || "").trim();
+      const memo = extra.memo || (type === "변경" && rawNote && rawNote.indexOf("·") === -1 && rawNote.indexOf("오류") === -1 ? rawNote : "");
+      return {
+        rowNumber: entry.rowNumber,
+        type: type,
+        name: name,
+        dept: dept,
+        job: job,
+        effectiveIso: effectiveIso,
+        requestIso: requestIso,
+        birthKey: birthKey,
+        phone: phone,
+        memo: memo,
+        isHomonym: nameBirths.length > 1
+      };
+    });
+
+    const sigRecords = prepared.map(function (item) {
+      return { name: item.name, dept: item.dept, birthKey: item.birthKey, requestType: "접근권한 부여", reason: "입사" };
+    });
+    let signatureIndex = buildAccessSignatureIndex(sigRecords, { forceLegacyScan: false, cacheKey: "review_issue" });
+    const hasMissing = prepared.some(function (item) {
+      return !selectPrivacyConsentSignature(item, signatureIndex, item.isHomonym).candidate;
+    });
+    if (hasMissing) {
+      signatureIndex = buildAccessSignatureIndex(sigRecords, { forceLegacyScan: true, cacheKey: "review_issue" });
+    }
+
+    const summary = { issued: 0, missingSig: 0, failed: 0, skipped: 0 };
+    const issuedLabels = [];
+    const missingNames = [];
+
+    prepared.forEach(function (item) {
+      sheet.getRange(item.rowNumber, 3, 1, 4).setValues([[item.dept, item.job, item.effectiveIso, item.requestIso]]);
+      if (!item.type || !item.effectiveIso || !item.dept) {
+        const reason = !item.type ? "구분(입사/퇴사/변경) 필요" : (!item.effectiveIso ? "기준일 필요" : "부서 입력 필요");
+        markReviewRowStatus(sheet, item.rowNumber, "정보누락", "", reason, "#FEF9C3");
+        summary.failed++;
+        return;
+      }
+
+      const sigMatch = selectPrivacyConsentSignature(item, signatureIndex, item.isHomonym);
+      if (!sigMatch.candidate) {
+        markReviewRowStatus(sheet, item.rowNumber, "서명누락", PRIVACY_SIGNATURE_URL, sigMatch.reason || "서명 파일 없음", "#FEF2F2");
+        summary.missingSig++;
+        missingNames.push(item.name);
+        return;
+      }
+
+      const dateParts = accessDateParts(item.effectiveIso);
+      const effectiveDateObj = privacyDateFromParts(dateParts);
+      const folders = getReviewMonthFolders(workspace.folder, dateParts);
+      const sigId = sigMatch.candidate.id;
+      const sigUrl = driveContentUrl(sigId);
+      const createdFileIds = [];
+
+      try {
+        const docData = {
+          name: item.name,
+          dept: item.dept,
+          department: item.dept,
+          job: item.job,
+          birth: item.birthKey,
+          phone: item.phone,
+          hireDate: item.type === "입사" ? item.effectiveIso : "",
+          resignDate: item.type === "퇴사" ? item.effectiveIso : "",
+          privacyConsent: "동의함"
+        };
+
+        let consentResult = null;
+        let pledgeResult = null;
+        const notes = [];
+
+        if (item.type === "입사") {
+          const existing = findExistingOnboardingEntry(onboardingIndex, item.name, item.birthKey, item.dept);
+          consentResult = existing
+            ? copyExistingSubmittedPair(existing.consentPdfUrl, existing.consentDocUrl, `${sanitizeFileName(item.name)}_${sanitizeFileName(item.dept)}_개인정보수집이용동의서_${item.effectiveIso}`, folders, createdFileIds)
+            : null;
+          if (!consentResult) {
+            consentResult = generateReviewDocFromTemplate(TEMPLATE_REGISTRATION_CONSENT_ID, "개인정보수집이용동의서", docData, sigId, effectiveDateObj, folders, createdFileIds);
+            notes.push("동의서:신규");
+          } else {
+            notes.push("동의서:재사용");
+          }
+
+          pledgeResult = existing
+            ? copyExistingSubmittedPair(existing.privacyPdfUrl, "", `${sanitizeFileName(item.name)}_${sanitizeFileName(item.dept)}_개인정보보호서약서_${item.effectiveIso}`, folders, createdFileIds)
+            : null;
+          if (!pledgeResult) {
+            pledgeResult = generateReviewDocFromTemplate(TEMPLATE_PRIVACY_ID, "개인정보보호서약서", docData, sigId, effectiveDateObj, folders, createdFileIds);
+            notes.push("보안서약:신규");
+            if (!item.birthKey || !item.phone) notes.push("생년월일/연락처 일부미등록");
+          } else {
+            notes.push("보안서약:재사용");
+          }
+        } else if (item.type === "퇴사") {
+          const existingOff = findExistingOffboardingEntry(offboardingIndex, item.name, item.effectiveIso, item.dept);
+          pledgeResult = existingOff
+            ? copyExistingSubmittedPair(existingOff.securityPdfUrl, "", `${sanitizeFileName(item.name)}_${sanitizeFileName(item.dept)}_정보보호서약서(퇴사)_${item.effectiveIso}`, folders, createdFileIds)
+            : null;
+          if (!pledgeResult) {
+            pledgeResult = generateReviewDocFromTemplate(TEMPLATE_SECURITY_OFF_ID, "정보보호서약서_퇴사", docData, sigId, effectiveDateObj, folders, createdFileIds);
+            notes.push("퇴사서약:신규");
+          } else {
+            notes.push("퇴사서약:재사용");
+          }
+        }
+
+        const actionType = item.type === "퇴사" ? "말소" : (item.type === "변경" ? "변경" : "부여");
+        const reasonLabel = item.type === "퇴사" ? "퇴사" : (item.type === "변경" ? "부서변경" : "입사");
+        const accessSync = syncAccessRequest(docData, item.type === "퇴사", sigUrl, effectiveDateObj, {
+          actionType: actionType,
+          eventDate: item.effectiveIso,
+          requestDate: item.requestIso,
+          memo: item.memo
+        });
+        const accessRecord = {
+          name: item.name,
+          requestType: "접근권한 " + actionType,
+          reason: reasonLabel,
+          job: item.job,
+          dept: canonicalAccessDepartment(item.dept),
+          date: item.effectiveIso,
+          requestDate: item.requestIso,
+          requester: accessRequesterNameForDate(item.requestIso || item.effectiveIso),
+          accessRule: resolveAccessRule(item.dept, item.job, ruleSheet)
+        };
+        const accessResult = generateReviewAccessDocument(accessRecord, actionType, folders, createdFileIds);
+        notes.push(`대장:${accessSync.year}-${accessSync.rowNumber}행`);
+
+        sheet.getRange(item.rowNumber, 7, 1, 2).setValues([["발급완료", ""]]);
+        sheet.getRange(item.rowNumber, 9).setRichTextValue(buildDocLinkRichText(consentResult));
+        sheet.getRange(item.rowNumber, 10).setRichTextValue(buildDocLinkRichText(pledgeResult));
+        sheet.getRange(item.rowNumber, 11).setRichTextValue(buildDocLinkRichText(accessResult));
+        sheet.getRange(item.rowNumber, 12).setValue(notes.join(" · "));
+        sheet.getRange(item.rowNumber, 1, 1, REVIEW_HEADERS.length).setBackground(null);
+
+        summary.issued++;
+        issuedLabels.push(`${item.name}(${item.type})`);
+      } catch (error) {
+        trashFiles(createdFileIds);
+        markReviewRowStatus(sheet, item.rowNumber, "오류", "", error.message || String(error), "#FEE2E2");
+        summary.failed++;
+      }
+    });
+
+    SpreadsheetApp.flush();
+    if (summary.issued > 0) {
+      notifyReviewIssuanceSlack(workspace, actorLabel, issuedLabels, missingNames);
+    }
+    return { summary: summary, remaining: remaining };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function markReviewRowStatus(sheet, rowNumber, status, signUrl, note, bgColor) {
+  sheet.getRange(rowNumber, 7, 1, 2).setValues([[status, signUrl || ""]]);
+  sheet.getRange(rowNumber, 12).setValue(note || "");
+  sheet.getRange(rowNumber, 1, 1, REVIEW_HEADERS.length).setBackground(bgColor || null);
+}
+
+function buildDocLinkRichText(doc) {
+  if (!doc || (!doc.pdfUrl && !doc.docUrl)) {
+    return SpreadsheetApp.newRichTextValue().setText("").build();
+  }
+  if (doc.pdfUrl && doc.docUrl) {
+    return SpreadsheetApp.newRichTextValue()
+      .setText("PDF | 원본")
+      .setLinkUrl(0, 3, doc.pdfUrl)
+      .setLinkUrl(6, 8, doc.docUrl)
+      .build();
+  }
+  if (doc.pdfUrl) {
+    return SpreadsheetApp.newRichTextValue().setText("PDF").setLinkUrl(0, 3, doc.pdfUrl).build();
+  }
+  return SpreadsheetApp.newRichTextValue().setText("원본").setLinkUrl(0, 2, doc.docUrl).build();
+}
+
+function extractRichTextDocLinks(richText) {
+  if (!richText) return { pdfUrl: "", docUrl: "" };
+  const runs = richText.getRuns();
+  const result = { pdfUrl: "", docUrl: "" };
+  runs.forEach(function (run) {
+    const url = run.getLinkUrl();
+    const text = String(run.getText() || "").trim();
+    if (!url) return;
+    if (text.indexOf("PDF") !== -1) result.pdfUrl = url;
+    else if (text.indexOf("원본") !== -1) result.docUrl = url;
+  });
+  return result;
+}
+
+function readReviewSheetRowsForClient(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const startRow = Math.max(2, lastRow - 99);
+  const numRows = lastRow - startRow + 1;
+  const values = sheet.getRange(startRow, 1, numRows, REVIEW_HEADERS.length).getDisplayValues();
+  const richLinks = sheet.getRange(startRow, 9, numRows, 3).getRichTextValues();
+  const rows = [];
+  for (let i = values.length - 1; i >= 0; i--) {
+    const row = values[i];
+    if (!String(row[1] || "").trim()) continue;
+    rows.push({
+      rowNumber: startRow + i,
+      type: row[0],
+      name: row[1],
+      dept: row[2],
+      job: row[3],
+      effectiveDate: row[4],
+      requestDate: row[5],
+      status: row[6],
+      signatureLink: row[7],
+      consent: extractRichTextDocLinks(richLinks[i][0]),
+      pledge: extractRichTextDocLinks(richLinks[i][1]),
+      access: extractRichTextDocLinks(richLinks[i][2]),
+      note: row[11]
+    });
+  }
+  return rows;
+}
+
+function getReviewMonthFolders(rootFolder, dateParts) {
+  const yearFolder = getOrCreateFolder(rootFolder, dateParts.year + "년");
+  const monthKey = dateParts.year + "-" + ("0" + dateParts.month).slice(-2);
+  const monthFolder = getOrCreateFolder(yearFolder, monthKey);
+  return {
+    monthFolder: monthFolder,
+    pdf: getOrCreateFolder(monthFolder, "01_PDF"),
+    original: getOrCreateFolder(monthFolder, "02_원본_편집용")
+  };
+}
+
+function generateReviewDocFromTemplate(templateId, label, data, signatureId, dateObj, folders, createdFileIds) {
+  const doc = generateDocument(templateId, label, data, signatureId, dateObj, folders, createdFileIds);
+  assertNoUnreplacedTags(doc.docId, label);
+  return { docId: doc.docId, pdfId: doc.pdfId, docUrl: doc.docUrl, pdfUrl: doc.url, reused: false };
+}
+
+function generateReviewAccessDocument(record, actionType, folders, createdFileIds) {
+  const dateText = formatInputDate(record.date);
+  const fileName = `${sanitizeFileName(record.name)}_${sanitizeFileName(record.dept)}_접근권한요청서(${actionType})_${dateText}`;
+  const docFile = DriveApp.getFileById(ACCESS_TEMPLATE_ID).makeCopy(fileName, folders.original);
+  createdFileIds.push(docFile.getId());
+  const outputDoc = DocumentApp.openById(docFile.getId());
+  const pageTable = getFirstBodyTable(outputDoc.getBody());
+  if (!pageTable) throw new Error("접근권한 요청서 템플릿의 본문 표를 찾을 수 없습니다.");
+  populateAccessRequestPage(pageTable, record, getAccessRequesterSignatureCandidate(record.requester), {});
+  outputDoc.saveAndClose();
+  assertNoUnreplacedTags(docFile.getId(), "접근권한 요청서");
+  const pdfFile = folders.pdf.createFile(docFile.getAs(MimeType.PDF)).setName(fileName + ".pdf");
+  createdFileIds.push(pdfFile.getId());
+  return { docId: docFile.getId(), pdfId: pdfFile.getId(), docUrl: docFile.getUrl(), pdfUrl: pdfFile.getUrl(), reused: false };
+}
+
+function assertNoUnreplacedTags(documentId, label) {
+  const text = DocumentApp.openById(documentId).getBody().getText();
+  if (/\{\{[^}]+\}\}/.test(text)) {
+    throw new Error(`${label}에 치환되지 않은 템플릿 태그가 남아 있습니다.`);
+  }
+}
+
+function copyExistingSubmittedPair(pdfOrDocUrl, explicitDocUrl, targetBaseName, targetFolders, createdFileIds) {
+  const sourceId = extractDriveFileId(pdfOrDocUrl);
+  if (!sourceId) return null;
+  try {
+    const sourceFile = DriveApp.getFileById(sourceId);
+    if (sourceFile.isTrashed()) return null;
+    if (sourceFile.getMimeType() === MimeType.GOOGLE_DOCS) {
+      const copiedDoc = sourceFile.makeCopy(targetBaseName, targetFolders.original);
+      createdFileIds.push(copiedDoc.getId());
+      const copiedPdf = targetFolders.pdf.createFile(copiedDoc.getAs(MimeType.PDF)).setName(targetBaseName + ".pdf");
+      createdFileIds.push(copiedPdf.getId());
+      return { docId: copiedDoc.getId(), pdfId: copiedPdf.getId(), docUrl: copiedDoc.getUrl(), pdfUrl: copiedPdf.getUrl(), reused: true };
+    }
+    if (sourceFile.getMimeType() !== MimeType.PDF) return null;
+
+    let originalDoc = null;
+    const explicitDocId = extractDriveFileId(explicitDocUrl);
+    if (explicitDocId) {
+      try {
+        const candidate = DriveApp.getFileById(explicitDocId);
+        if (!candidate.isTrashed() && candidate.getMimeType() === MimeType.GOOGLE_DOCS) originalDoc = candidate;
+      } catch (ignored) {}
+    }
+    if (!originalDoc) {
+      const originalBaseName = sourceFile.getName().replace(/\.pdf$/i, "");
+      originalDoc = findOriginalDocInArchive(originalBaseName, sourceFile.getLastUpdated());
+    }
+    if (!originalDoc) return null;
+
+    const copiedDoc = originalDoc.makeCopy(targetBaseName, targetFolders.original);
+    createdFileIds.push(copiedDoc.getId());
+    const copiedPdf = sourceFile.makeCopy(targetBaseName + ".pdf", targetFolders.pdf);
+    createdFileIds.push(copiedPdf.getId());
+    return { docId: copiedDoc.getId(), pdfId: copiedPdf.getId(), docUrl: copiedDoc.getUrl(), pdfUrl: copiedPdf.getUrl(), reused: true };
+  } catch (error) {
+    Logger.log("기존 서류 사본 복사 실패(" + sourceId + "): " + error);
+    return null;
+  }
+}
+
+function findOriginalDocInArchive(baseName, refDate) {
+  const root = DriveApp.getFolderById(DRIVE_ROOT_FOLDER_ID);
+  const origRootIter = root.getFoldersByName("03_원본서류");
+  if (!origRootIter.hasNext()) return null;
+  const origRoot = origRootIter.next();
+  const yearsToTry = [];
+  if (refDate instanceof Date) yearsToTry.push(Utilities.formatDate(refDate, TIME_ZONE, "yyyy") + "년");
+  const currentYear = Utilities.formatDate(new Date(), TIME_ZONE, "yyyy") + "년";
+  if (yearsToTry.indexOf(currentYear) === -1) yearsToTry.push(currentYear);
+
+  for (let i = 0; i < yearsToTry.length; i++) {
+    const yearIter = origRoot.getFoldersByName(yearsToTry[i]);
+    if (!yearIter.hasNext()) continue;
+    const files = yearIter.next().getFilesByName(baseName);
+    while (files.hasNext()) {
+      const file = files.next();
+      if (!file.isTrashed() && file.getMimeType() === MimeType.GOOGLE_DOCS) return file;
+    }
+  }
+  return null;
+}
+
+function buildExistingOnboardingDocIndex() {
+  const entries = [];
+  const regConsentByKey = {};
+  try {
+    const regSheet = SpreadsheetApp.openById(REGISTRATION_SPREADSHEET_ID).getSheetByName(REGISTRATION_SHEET);
+    if (regSheet && regSheet.getLastRow() >= 2) {
+      const rows = regSheet.getDataRange().getDisplayValues();
+      for (let i = 1; i < rows.length; i++) {
+        const key = onboardingIdentityKey(rows[i][2], rows[i][5]);
+        if (!key) continue;
+        regConsentByKey[key] = { docUrl: String(rows[i][14] || "").trim(), pdfUrl: String(rows[i][15] || "").trim() };
+      }
+    }
+  } catch (error) {
+    Logger.log("인사응답 기존 동의서 조회 실패: " + error);
+  }
+
+  const sheet = getSpreadsheet().getSheetByName(ONBOARDING_SHEET);
+  if (sheet && sheet.getLastRow() >= 2) {
+    const rows = sheet.getDataRange().getDisplayValues();
+    for (let i = 1; i < rows.length; i++) {
+      const name = String(rows[i][1] || "").trim();
+      if (!name) continue;
+      const birthKey = privacyBirthKey(rows[i][4]);
+      const regMatch = regConsentByKey[onboardingIdentityKey(name, birthKey)] || {};
+      entries.push({
+        name: name,
+        dept: String(rows[i][2] || "").trim(),
+        birthKey: birthKey,
+        privacyPdfUrl: String(rows[i][9] || "").trim(),
+        consentPdfUrl: String(rows[i][10] || "").trim() || regMatch.pdfUrl || "",
+        consentDocUrl: regMatch.docUrl || ""
+      });
+    }
+  }
+  return entries;
+}
+
+function findExistingOnboardingEntry(entries, name, birthKey, dept) {
+  const targetName = normalizePersonName(name);
+  const matches = entries.filter(function (entry) {
+    if (normalizePersonName(entry.name) !== targetName) return false;
+    if (birthKey && entry.birthKey) return entry.birthKey === birthKey;
+    return !dept || !entry.dept || normalizeDepartment(entry.dept) === normalizeDepartment(dept);
+  });
+  return matches.length ? matches[matches.length - 1] : null;
+}
+
+function buildExistingOffboardingDocIndex() {
+  const entries = [];
+  const sheet = getSpreadsheet().getSheetByName(OFFBOARDING_SHEET);
+  if (sheet && sheet.getLastRow() >= 2) {
+    const rows = sheet.getDataRange().getDisplayValues();
+    for (let i = 1; i < rows.length; i++) {
+      const name = String(rows[i][1] || "").trim();
+      if (!name) continue;
+      entries.push({
+        name: name,
+        dept: String(rows[i][2] || "").trim(),
+        resignDate: formatIsoDate(rows[i][4]),
+        securityPdfUrl: String(rows[i][12] || "").trim()
+      });
+    }
+  }
+  return entries;
+}
+
+function findExistingOffboardingEntry(entries, name, effectiveIso, dept) {
+  const targetName = normalizePersonName(name);
+  const exact = entries.filter(function (entry) {
+    return normalizePersonName(entry.name) === targetName && entry.resignDate === effectiveIso;
+  });
+  if (exact.length) return exact[exact.length - 1];
+  const byDept = entries.filter(function (entry) {
+    return normalizePersonName(entry.name) === targetName && normalizeDepartment(entry.dept) === normalizeDepartment(dept);
+  });
+  return byDept.length === 1 ? byDept[0] : null;
+}
+
+function buildReviewEmployeeCatalog() {
+  const byKey = {};
+  const upsert = function (entry) {
+    const name = String(entry.name || "").trim();
+    if (!name) return;
+    const key = employeeKey(name, entry.dept || "");
+    const existing = byKey[key];
+    if (!existing) {
+      byKey[key] = entry;
+      return;
+    }
+    existing.dept = existing.dept || entry.dept;
+    existing.job = existing.job || entry.job;
+    existing.hireDate = existing.hireDate || entry.hireDate;
+    existing.resignDate = existing.resignDate || entry.resignDate;
+    existing.birthKey = existing.birthKey || entry.birthKey;
+    existing.phone = existing.phone || entry.phone;
+    if (entry.status === "재직") existing.status = "재직";
+  };
+
+  const master = getSpreadsheet();
+  [
+    { sheetName: "재직자현황", status: "재직" },
+    { sheetName: "퇴사자현황", status: "퇴사" }
+  ].forEach(function (src) {
+    const sheet = master.getSheetByName(src.sheetName);
+    if (!sheet || sheet.getLastRow() < 2) return;
+    const values = sheet.getDataRange().getValues();
+    let headerIdx = -1;
+    let headers = [];
+    for (let r = 0; r < Math.min(values.length, 10); r++) {
+      const h = values[r].map(privacyRosterHeaderKey);
+      if (h.indexOf("이름") !== -1 && h.indexOf("입사일") !== -1) {
+        headerIdx = r;
+        headers = h;
+        break;
+      }
+    }
+    if (headerIdx === -1) return;
+    const iName = privacyRosterColumnIndex(headers, ["이름", "성명"]);
+    const iDept = privacyRosterColumnIndex(headers, ["부서", "소속"]);
+    const iDept2 = privacyRosterColumnIndex(headers, ["부서2", "소속2"]);
+    const iJob = privacyRosterColumnIndex(headers, ["직종", "직위"]);
+    const iHire = privacyRosterColumnIndex(headers, ["입사일", "입사일자"]);
+    const iResign = privacyRosterColumnIndex(headers, ["퇴사일", "퇴사일자", "사직일"]);
+    const iPhone = privacyRosterColumnIndex(headers, ["휴대폰", "연락처", "전화번호"]);
+    const iBirth = privacyRosterColumnIndex(headers, ["생년월일", "주민등록번호", "주민번호"]);
+
+    for (let r = headerIdx + 1; r < values.length; r++) {
+      const row = values[r];
+      const name = iName >= 0 ? String(row[iName] || "").trim() : "";
+      if (!name) continue;
+      const dept = (iDept >= 0 && String(row[iDept] || "").trim())
+        ? String(row[iDept]).trim()
+        : (iDept2 >= 0 ? String(row[iDept2] || "").trim() : "");
+      upsert({
+        name: name,
+        dept: dept,
+        job: iJob >= 0 ? String(row[iJob] || "").trim() : "",
+        status: src.status,
+        hireDate: iHire >= 0 ? formatIsoDate(row[iHire]) : "",
+        resignDate: iResign >= 0 ? formatIsoDate(row[iResign]) : "",
+        birthKey: iBirth >= 0 ? privacyBirthKey(row[iBirth]) : "",
+        phone: iPhone >= 0 ? String(row[iPhone] || "").trim() : ""
+      });
+    }
+  });
+
+  const onboarding = master.getSheetByName(ONBOARDING_SHEET);
+  if (onboarding && onboarding.getLastRow() >= 2) {
+    onboarding.getDataRange().getDisplayValues().slice(1).forEach(function (row) {
+      upsert({
+        name: row[1],
+        dept: row[2],
+        job: row[3],
+        status: "재직",
+        hireDate: "",
+        resignDate: "",
+        birthKey: privacyBirthKey(row[4]),
+        phone: String(row[5] || "").trim()
+      });
+    });
+  }
+
+  return Object.keys(byKey).map(function (k) { return byKey[k]; }).sort(function (a, b) {
+    if (a.status !== b.status) return a.status === "재직" ? -1 : 1;
+    return a.name.localeCompare(b.name, "ko");
+  });
+}
+
+function buildReviewEmployeeLookupIndex() {
+  const catalog = buildReviewEmployeeCatalog();
+  const byEmp = {};
+  const byName = {};
+  catalog.forEach(function (item) {
+    byEmp[employeeKey(item.name, item.dept)] = item;
+    const nameKey = normalizePersonName(item.name);
+    if (!byName[nameKey]) byName[nameKey] = [];
+    byName[nameKey].push(item);
+  });
+  return { byEmp: byEmp, byName: byName };
+}
+
+function findCatalogEmployee(index, name, dept) {
+  if (dept && index.byEmp[employeeKey(name, dept)]) return index.byEmp[employeeKey(name, dept)];
+  const list = index.byName[normalizePersonName(name)] || [];
+  return list.length === 1 ? list[0] : null;
+}
+
+function findReviewSheetEmployee(name, dept) {
+  const workspace = getReviewWorkspaceIfExists();
+  if (!workspace || workspace.sheet.getLastRow() < 2) return { matches: [], nameMatches: [] };
+  const targetName = normalizePersonName(name);
+  const targetDept = normalizeDepartment(dept);
+  const rows = workspace.sheet.getRange(2, 1, workspace.sheet.getLastRow() - 1, 7).getDisplayValues();
+  const nameMatches = [];
+  const matches = [];
+  rows.forEach(function (row) {
+    if (normalizePersonName(row[1]) !== targetName) return;
+    const rec = { sourceType: "review", name: String(row[1] || "").trim(), dept: String(row[2] || "").trim(), birthKey: "" };
+    nameMatches.push(rec);
+    if (normalizeDepartment(row[2]) === targetDept) matches.push(rec);
+  });
+  return { matches: matches, nameMatches: nameMatches };
+}
+
+function notifyReviewIssuanceSlack(workspace, actorLabel, issuedLabels, missingNames) {
+  const webhookUrl = loadConfig().SLACK_WEBHOOK_URL;
+  if (!webhookUrl) return;
+  const lines = [
+    `📢 *[심사팀 서류 발급 완료]* (${actorLabel})`,
+    `• 발급 완료 (${issuedLabels.length}건): ${issuedLabels.join(", ")}`
+  ];
+  if (missingNames.length) {
+    lines.push(`• 서명 누락 보류 (${missingNames.length}건): ${missingNames.join(", ")}`);
+  }
+  lines.push(`• 발급대장: ${workspace.spreadsheet.getUrl()}`);
+  lines.push(`• 월별폴더: ${workspace.folder.getUrl()}`);
+  try {
+    withRetry(function () { sendSlackNotification(webhookUrl, lines.join("\n")); }, 3);
+  } catch (error) {
+    Logger.log("심사팀 발급 Slack 알림 실패: " + error);
+  }
+}
+
+function normalizeReviewType(value) {
+  const text = String(value || "").trim();
+  if (text === "입사" || text.indexOf("부여") !== -1) return "입사";
+  if (text === "퇴사" || text.indexOf("말소") !== -1) return "퇴사";
+  if (text === "변경" || text.indexOf("부서변경") !== -1) return "변경";
+  return "";
+}
+
+function formatIsoDate(value) {
+  const parts = accessDateParts(value);
+  if (!parts) return "";
+  return parts.year + "-" + ("0" + parts.month).slice(-2) + "-" + ("0" + parts.day).slice(-2);
+}
+
+// shortcut: 주말(토·일)만 제외하고 법정공휴일은 자동 계산하지 않음, 공휴일 API 연동 필요 시 확장
+function previousWeekdayIso(value) {
+  const parts = accessDateParts(value);
+  if (!parts) return "";
+  const date = new Date(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 12, 0, 0);
+  date.setDate(date.getDate() - 1);
+  while (date.getDay() === 0 || date.getDay() === 6) {
+    date.setDate(date.getDate() - 1);
+  }
+  return date.getFullYear() + "-" + ("0" + (date.getMonth() + 1)).slice(-2) + "-" + ("0" + date.getDate()).slice(-2);
 }

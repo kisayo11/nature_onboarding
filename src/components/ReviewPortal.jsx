@@ -1,0 +1,505 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import {
+  bootstrapReviewPortal,
+  retryPendingReviewItems,
+  submitReviewItems
+} from '../services/apiClient'
+import SubmissionProgress from './SubmissionProgress'
+
+const SESSION_PIN_KEY = 'nature_review_pin'
+const EMPTY_DRAFT = {
+  type: '입사',
+  name: '',
+  dept: '',
+  job: '',
+  effectiveDate: '',
+  requestDate: '',
+  birth: '',
+  phone: '',
+  memo: ''
+}
+
+function previousWeekday(isoDate) {
+  const match = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return ''
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0)
+  date.setDate(date.getDate() - 1)
+  while (date.getDay() === 0 || date.getDay() === 6) {
+    date.setDate(date.getDate() - 1)
+  }
+  const mm = String(date.getMonth() + 1).padStart(2, '0')
+  const dd = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${mm}-${dd}`
+}
+
+const DocLinks = ({ label, doc }) => {
+  if (!doc || (!doc.pdfUrl && !doc.docUrl)) return null
+  return (
+    <span className="review-doc-chip">
+      <span>{label}</span>
+      {doc.pdfUrl && (
+        <a href={doc.pdfUrl} target="_blank" rel="noreferrer">PDF</a>
+      )}
+      {doc.docUrl && (
+        <a href={doc.docUrl} target="_blank" rel="noreferrer">원본</a>
+      )}
+    </span>
+  )
+}
+
+const ReviewPortal = () => {
+  const [pinInput, setPinInput] = useState('')
+  const [pin, setPin] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [statusNotice, setStatusNotice] = useState('')
+  const [copiedRow, setCopiedRow] = useState(null)
+
+  const [sheetUrl, setSheetUrl] = useState('')
+  const [folderUrl, setFolderUrl] = useState('')
+  const [employees, setEmployees] = useState([])
+  const [rows, setRows] = useState([])
+  const [draft, setDraft] = useState(EMPTY_DRAFT)
+  const [queue, setQueue] = useState([])
+
+  const loadWorkspace = async (activePin) => {
+    setLoading(true)
+    setAuthError('')
+    try {
+      const data = await bootstrapReviewPortal(activePin)
+      setPin(activePin)
+      sessionStorage.setItem(SESSION_PIN_KEY, activePin)
+      setSheetUrl(data.sheetUrl || '')
+      setFolderUrl(data.folderUrl || '')
+      setEmployees(data.employees || [])
+      setRows(data.rows || [])
+    } catch (error) {
+      sessionStorage.removeItem(SESSION_PIN_KEY)
+      setPin('')
+      setAuthError(error.message || '접속 정보를 확인해 주세요.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const saved = sessionStorage.getItem(SESSION_PIN_KEY)
+    if (saved) loadWorkspace(saved)
+  }, [])
+
+  const matchedEmployee = useMemo(() => {
+    const target = draft.name.trim()
+    if (!target) return null
+    const exact = employees.filter((e) => e.name === target)
+    if (exact.length === 1) return exact[0]
+    if (draft.dept.trim()) {
+      return exact.find((e) => e.dept === draft.dept.trim()) || null
+    }
+    return null
+  }, [employees, draft.name, draft.dept])
+
+  const pendingCount = useMemo(
+    () => rows.filter((row) => row.status !== '발급완료').length,
+    [rows]
+  )
+
+  const handleLogin = (event) => {
+    event.preventDefault()
+    if (!pinInput.trim()) {
+      setAuthError('PIN을 입력해 주세요.')
+      return
+    }
+    loadWorkspace(pinInput.trim())
+  }
+
+  const handleNameChange = (value) => {
+    const found = employees.find((e) => `${e.name} (${e.dept})` === value) ||
+      (employees.filter((e) => e.name === value.trim()).length === 1
+        ? employees.find((e) => e.name === value.trim())
+        : null)
+    if (found) {
+      const autoDate = draft.type === '퇴사'
+        ? (found.resignDate || draft.effectiveDate)
+        : (draft.type === '입사' ? (found.hireDate || draft.effectiveDate) : draft.effectiveDate)
+      setDraft((prev) => ({
+        ...prev,
+        name: found.name,
+        dept: prev.type === '변경' ? prev.dept : (found.dept || prev.dept),
+        job: found.job || prev.job,
+        effectiveDate: autoDate,
+        requestDate: autoDate ? previousWeekday(autoDate) : prev.requestDate
+      }))
+      return
+    }
+    setDraft((prev) => ({ ...prev, name: value }))
+  }
+
+  const handleTypeChange = (nextType) => {
+    setDraft((prev) => {
+      const autoDate = matchedEmployee
+        ? (nextType === '퇴사' ? matchedEmployee.resignDate : nextType === '입사' ? matchedEmployee.hireDate : prev.effectiveDate)
+        : prev.effectiveDate
+      return {
+        ...prev,
+        type: nextType,
+        effectiveDate: autoDate || prev.effectiveDate,
+        requestDate: (autoDate || prev.effectiveDate) ? previousWeekday(autoDate || prev.effectiveDate) : prev.requestDate
+      }
+    })
+  }
+
+  const handleDateChange = (isoDate) => {
+    setDraft((prev) => ({
+      ...prev,
+      effectiveDate: isoDate,
+      requestDate: isoDate ? previousWeekday(isoDate) : ''
+    }))
+  }
+
+  const validateDraft = () => {
+    if (!draft.name.trim() || !draft.dept.trim() || !draft.effectiveDate) {
+      alert('이름, 부서, 기준일을 모두 입력해 주세요.')
+      return false
+    }
+    return true
+  }
+
+  const addToQueue = () => {
+    if (!validateDraft()) return
+    setQueue((prev) => [...prev, { ...draft, name: draft.name.trim(), dept: draft.dept.trim(), job: draft.job.trim() }])
+    setDraft((prev) => ({ ...EMPTY_DRAFT, type: prev.type }))
+  }
+
+  const removeFromQueue = (idx) => {
+    setQueue((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const formatSummaryMessage = (summary, remaining) => {
+    const parts = [`발급 완료 ${summary.issued}건`]
+    if (summary.missingSig) parts.push(`서명 누락 보류 ${summary.missingSig}건`)
+    if (summary.failed) parts.push(`확인 필요 ${summary.failed}건`)
+    if (remaining) parts.push(`남은 대상 ${remaining}건 (재시도 버튼을 한 번 더 눌러주세요)`)
+    return parts.join(' · ')
+  }
+
+  const handleIssue = async () => {
+    let itemsToSend = queue
+    if (!itemsToSend.length) {
+      if (!validateDraft()) return
+      itemsToSend = [{ ...draft, name: draft.name.trim(), dept: draft.dept.trim(), job: draft.job.trim() }]
+    }
+    setBusy(true)
+    setStatusNotice('')
+    try {
+      const data = await submitReviewItems(pin, itemsToSend)
+      setRows(data.rows || [])
+      setQueue([])
+      setDraft((prev) => ({ ...EMPTY_DRAFT, type: prev.type }))
+      setStatusNotice(formatSummaryMessage(data.summary, data.remaining))
+    } catch (error) {
+      alert(error.message || '서류 발급 중 오류가 발생했습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRetryPending = async () => {
+    setBusy(true)
+    setStatusNotice('')
+    try {
+      const data = await retryPendingReviewItems(pin)
+      setRows(data.rows || [])
+      setStatusNotice(formatSummaryMessage(data.summary, data.remaining))
+    } catch (error) {
+      alert(error.message || '미완료 건 처리 중 오류가 발생했습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCopySignLink = async (url, rowNumber) => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopiedRow(rowNumber)
+      setTimeout(() => setCopiedRow(null), 1800)
+    } catch {
+      prompt('아래 서명 등록 링크를 복사해 주세요:', url)
+    }
+  }
+
+  if (!pin) {
+    return (
+      <main className="review-login-wrap">
+        <form className="step-card visible review-login-card" onSubmit={handleLogin}>
+          <div className="hospital-logo-wrap" style={{ margin: '0 auto 1rem' }}>
+            <i className="ph-fill ph-folder-user" />
+          </div>
+          <h1>심사팀 서류 발급</h1>
+          <p className="step-desc">월별 입·퇴사·부서변경 서류를 한 번에 발급하고 시트로 관리합니다.</p>
+          <div className="form-group" style={{ marginTop: '1.5rem', textAlign: 'left' }}>
+            <label htmlFor="review-pin">접속 PIN</label>
+            <input
+              id="review-pin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="current-password"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="관리자에게 전달받은 PIN 입력"
+              disabled={loading}
+            />
+          </div>
+          {authError && <p className="review-error" role="alert">{authError}</p>}
+          <button type="submit" className="btn-primary" disabled={loading} style={{ width: '100%', justifyContent: 'center' }}>
+            {loading ? '확인 중...' : '열기'}
+          </button>
+        </form>
+      </main>
+    )
+  }
+
+  return (
+    <>
+      {busy && <SubmissionProgress />}
+      <header className="header review-header">
+        <h1>심사팀 입·퇴사 서류 발급</h1>
+        <p>대상자를 선택하고 버튼 한 번만 누르면 개인별 PDF·편집용 원본과 시트 링크가 자동 완성됩니다.</p>
+        <div className="review-top-links">
+          {sheetUrl && (
+            <a href={sheetUrl} target="_blank" rel="noreferrer" className="btn-secondary">
+              <i className="ph-bold ph-table" /> 발급대장 시트 열기
+            </a>
+          )}
+          {folderUrl && (
+            <a href={folderUrl} target="_blank" rel="noreferrer" className="btn-secondary">
+              <i className="ph-bold ph-folder-open" /> 월별 서류 폴더 열기
+            </a>
+          )}
+          <button type="button" className="btn-secondary" onClick={() => loadWorkspace(pin)} disabled={loading || busy}>
+            <i className="ph-bold ph-arrows-clockwise" /> 새로고침
+          </button>
+        </div>
+      </header>
+
+      <main className="review-page">
+        <section className="step-card visible review-card">
+          <h2>1. 대상자 입력 및 서류 만들기</h2>
+          <div className="review-type-group" role="group" aria-label="요청 구분">
+            {['입사', '퇴사', '변경'].map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`review-type-btn ${draft.type === t ? 'active' : ''}`}
+                onClick={() => handleTypeChange(t)}
+              >
+                {t === '입사' ? '입사 (3종)' : t === '퇴사' ? '퇴사 (2종)' : '부서변경 (1종)'}
+              </button>
+            ))}
+          </div>
+
+          <div className="review-grid">
+            <div className="form-group">
+              <label htmlFor="rv-name">직원 선택 또는 이름 입력 *</label>
+              <input
+                id="rv-name"
+                list="review-emp-list"
+                value={draft.name}
+                onChange={(e) => handleNameChange(e.target.value)}
+                placeholder="이름 검색 (신규 인원은 직접 입력)"
+                autoComplete="off"
+              />
+              <datalist id="review-emp-list">
+                {employees.map((e, idx) => (
+                  <option key={`${e.name}-${e.dept}-${idx}`} value={`${e.name} (${e.dept})`}>
+                    {`${e.status} · ${e.job || ''}`}
+                  </option>
+                ))}
+              </datalist>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="rv-dept">{draft.type === '변경' ? '변경 후 부서 *' : '부서 *'}</label>
+              <input
+                id="rv-dept"
+                value={draft.dept}
+                onChange={(e) => setDraft((p) => ({ ...p, dept: e.target.value }))}
+                placeholder="예: 간호부, 원무과"
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="rv-job">직종</label>
+              <input
+                id="rv-job"
+                value={draft.job}
+                onChange={(e) => setDraft((p) => ({ ...p, job: e.target.value }))}
+                placeholder="예: 간호사, 물리치료사"
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="rv-date">{draft.type === '퇴사' ? '퇴사일 *' : draft.type === '변경' ? '변경일 *' : '입사일 *'}</label>
+              <input
+                id="rv-date"
+                type="date"
+                value={draft.effectiveDate}
+                onChange={(e) => handleDateChange(e.target.value)}
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="rv-req-date">접근권한 요청일 (자동: 직전 평일)</label>
+              <input
+                id="rv-req-date"
+                type="date"
+                value={draft.requestDate}
+                onChange={(e) => setDraft((p) => ({ ...p, requestDate: e.target.value }))}
+              />
+            </div>
+
+            {draft.type === '변경' && (
+              <div className="form-group">
+                <label htmlFor="rv-memo">변경 메모 (선택)</label>
+                <input
+                  id="rv-memo"
+                  value={draft.memo}
+                  onChange={(e) => setDraft((p) => ({ ...p, memo: e.target.value }))}
+                  placeholder="예: 외래 > 3W"
+                />
+              </div>
+            )}
+
+            {draft.type === '입사' && !matchedEmployee && draft.name.trim() && (
+              <>
+                <div className="form-group">
+                  <label htmlFor="rv-birth">생년월일 6자리 (미등록 신규자용)</label>
+                  <input
+                    id="rv-birth"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={draft.birth}
+                    onChange={(e) => setDraft((p) => ({ ...p, birth: e.target.value.replace(/[^0-9]/g, '').slice(0, 6) }))}
+                    placeholder="예: 950101"
+                  />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="rv-phone">연락처 (미등록 신규자용)</label>
+                  <input
+                    id="rv-phone"
+                    type="tel"
+                    value={draft.phone}
+                    onChange={(e) => setDraft((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="예: 010-0000-0000"
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="review-actions">
+            <button type="button" className="btn-secondary" onClick={addToQueue} disabled={busy}>
+              <i className="ph-bold ph-plus" /> 목록에 담기 (여러 명 한 번에)
+            </button>
+            <button type="button" className="btn-primary" onClick={handleIssue} disabled={busy}>
+              <i className="ph-bold ph-file-arrow-up" /> {queue.length ? `담은 ${queue.length}명 서류 만들기` : '서류 만들기'}
+            </button>
+          </div>
+
+          {queue.length > 0 && (
+            <div className="review-queue">
+              <p className="review-queue-title">발급 대기 목록 ({queue.length}명)</p>
+              <ul>
+                {queue.map((item, idx) => (
+                  <li key={`${item.name}-${idx}`}>
+                    <span>
+                      <strong>[{item.type}]</strong> {item.name} ({item.dept}{item.job ? ` / ${item.job}` : ''}) · 기준일 {item.effectiveDate}
+                    </span>
+                    <button type="button" className="review-remove-btn" onClick={() => removeFromQueue(idx)} aria-label={`${item.name} 삭제`}>
+                      삭제
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {statusNotice && (
+            <div className="review-notice" role="status" aria-live="polite">
+              <i className="ph-fill ph-info" /> {statusNotice}
+            </div>
+          )}
+        </section>
+
+        <section className="step-card visible review-card">
+          <div className="review-list-header">
+            <h2>2. 발급 현황 (최근 {rows.length}건)</h2>
+            {pendingCount > 0 && (
+              <button type="button" className="btn-primary" onClick={handleRetryPending} disabled={busy} style={{ padding: '0.55rem 1rem', fontSize: '0.9rem' }}>
+                <i className="ph-bold ph-play" /> 미완료·서명누락 {pendingCount}건 다시 발급
+              </button>
+            )}
+          </div>
+
+          <div className="review-table-wrap">
+            <table className="review-table">
+              <thead>
+                <tr>
+                  <th>구분</th>
+                  <th>이름 / 부서</th>
+                  <th>기준일</th>
+                  <th>상태</th>
+                  <th>서류 (PDF / 편집용 원본)</th>
+                  <th>비고</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
+                      아직 발급 기록이 없습니다. 위에서 대상자를 입력하고 서류 만들기를 눌러 주세요.
+                    </td>
+                  </tr>
+                ) : rows.map((row) => (
+                  <tr key={row.rowNumber} className={row.status === '서명누락' ? 'is-missing' : ''}>
+                    <td><strong>{row.type}</strong></td>
+                    <td>
+                      <div><strong>{row.name}</strong></div>
+                      <small>{row.dept}{row.job ? ` · ${row.job}` : ''}</small>
+                    </td>
+                    <td>{row.effectiveDate}</td>
+                    <td>
+                      <span className={`review-badge ${row.status === '발급완료' ? 'done' : row.status === '서명누락' ? 'missing' : 'warn'}`}>
+                        {row.status || '대기'}
+                      </span>
+                    </td>
+                    <td>
+                      {row.status === '서명누락' && row.signatureLink ? (
+                        <button
+                          type="button"
+                          className="review-copy-btn"
+                          onClick={() => handleCopySignLink(row.signatureLink, row.rowNumber)}
+                        >
+                          <i className="ph-bold ph-copy" /> {copiedRow === row.rowNumber ? '복사됨!' : '서명 링크 복사'}
+                        </button>
+                      ) : (
+                        <div className="review-doc-chips">
+                          <DocLinks label="동의서" doc={row.consent} />
+                          <DocLinks label={row.type === '퇴사' ? '정보보호' : '보안서약'} doc={row.pledge} />
+                          <DocLinks label="접근권한" doc={row.access} />
+                        </div>
+                      )}
+                    </td>
+                    <td><small>{row.note}</small></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </>
+  )
+}
+
+export default ReviewPortal
