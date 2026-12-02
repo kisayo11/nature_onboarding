@@ -29,7 +29,7 @@ const App = () => {
       setView('register')
     } else if (viewParam === 'access-signature') {
       setView('access-signature')
-    } else if (viewParam === 'review') {
+    } else if (viewParam === 'simsa' || viewParam === 'review' || hash === '#simsa' || hash === '#심사팀') {
       setView('review')
     } else {
       setView('admin')
