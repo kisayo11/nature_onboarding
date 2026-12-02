@@ -612,6 +612,7 @@ function doPost(e) {
     if (data.action === "reviewBootstrap") return reviewBootstrapResponse(data);
     if (data.action === "reviewSubmit") return reviewSubmitResponse(data);
     if (data.action === "reviewRetryPending") return reviewRetryPendingResponse(data);
+    if (data.action === "reviewDeleteRow") return reviewDeleteRowResponse(data);
     return processSubmission(data);
   } catch (error) {
     return errorResponse(error);
@@ -3689,4 +3690,76 @@ function previousWeekdayIso(value) {
     date.setDate(date.getDate() - 1);
   }
   return date.getFullYear() + "-" + ("0" + (date.getMonth() + 1)).slice(-2) + "-" + ("0" + date.getDate()).slice(-2);
+}
+
+function reviewDeleteRowResponse(data) {
+  assertReviewPin(data.pin);
+  const rowNumber = Number(data.rowNumber);
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+    throw new Error("삭제할 행 번호가 올바르지 않습니다.");
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("다른 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.");
+  try {
+    const workspace = getOrCreateReviewWorkspace();
+    const sheet = workspace.sheet;
+    if (rowNumber > sheet.getLastRow()) {
+      throw new Error("이미 삭제되었거나 변경된 행입니다. 새로고침 후 확인해 주세요.");
+    }
+
+    const rowValues = sheet.getRange(rowNumber, 1, 1, 6).getDisplayValues()[0];
+    if (data.name && normalizePersonName(rowValues[1]) !== normalizePersonName(data.name)) {
+      throw new Error("행 정보가 변경되었습니다. 새로고침 후 다시 시도해 주세요.");
+    }
+    if (data.effectiveDate && formatIsoDate(rowValues[4]) !== formatIsoDate(data.effectiveDate)) {
+      throw new Error("행 정보가 변경되었습니다. 새로고침 후 다시 시도해 주세요.");
+    }
+
+    // 심사팀 전용 폴더 내부에 생성·복사된 파일만 휴지통으로 이동해 총무팀 원본 보호
+    const reviewRootId = workspace.folder.getId();
+    const richCells = sheet.getRange(rowNumber, 9, 1, 3).getRichTextValues()[0];
+    const fileIds = [];
+    richCells.forEach(function (richText) {
+      const links = extractRichTextDocLinks(richText);
+      [links.pdfUrl, links.docUrl].forEach(function (url) {
+        const id = extractDriveFileId(url);
+        if (id && fileIds.indexOf(id) === -1) fileIds.push(id);
+      });
+    });
+
+    let trashedCount = 0;
+    fileIds.forEach(function (id) {
+      try {
+        const file = DriveApp.getFileById(id);
+        if (!file.isTrashed() && isFileInsideFolder(file, reviewRootId, 4)) {
+          file.setTrashed(true);
+          trashedCount++;
+        }
+      } catch (error) {
+        Logger.log("심사팀 파일 휴지통 이동 실패(" + id + "): " + error);
+      }
+    });
+
+    sheet.deleteRow(rowNumber);
+    SpreadsheetApp.flush();
+    return jsonResponse({
+      result: "success",
+      trashedCount: trashedCount,
+      rows: readReviewSheetRowsForClient(sheet)
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function isFileInsideFolder(fileOrFolder, targetFolderId, maxDepth) {
+  if (!fileOrFolder || !targetFolderId || maxDepth <= 0) return false;
+  const parents = fileOrFolder.getParents();
+  while (parents.hasNext()) {
+    const parent = parents.next();
+    if (parent.getId() === targetFolderId) return true;
+    if (isFileInsideFolder(parent, targetFolderId, maxDepth - 1)) return true;
+  }
+  return false;
 }

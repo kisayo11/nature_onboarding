@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   bootstrapReviewPortal,
+  deleteReviewRow,
   retryPendingReviewItems,
   submitReviewItems
 } from '../services/apiClient'
@@ -228,6 +229,24 @@ const ReviewPortal = () => {
     }
   }
 
+  const handleDeleteRow = async (row) => {
+    const ok = window.confirm(
+      `[${row.type}] ${row.name} (${row.effectiveDate || '날짜없음'}) 기록을 삭제할까요?\n심사팀 시트 행이 삭제되고, 심사팀 폴더에 생성된 PDF·원본 파일은 휴지통으로 이동됩니다.`
+    )
+    if (!ok) return
+    setBusy(true)
+    setStatusNotice('')
+    try {
+      const data = await deleteReviewRow(pin, row)
+      setRows(data.rows || [])
+      setStatusNotice(`${row.name}(${row.type}) 삭제 완료 (파일 ${data.trashedCount || 0}개 휴지통 이동)`)
+    } catch (error) {
+      alert(error.message || '삭제 중 오류가 발생했습니다.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (!pin) {
     return (
       <main className="review-login-wrap">
@@ -451,12 +470,13 @@ const ReviewPortal = () => {
                   <th>상태</th>
                   <th>서류 (PDF / 편집용 원본)</th>
                   <th>비고</th>
+                  <th>관리</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
+                    <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                       아직 발급 기록이 없습니다. 위에서 대상자를 입력하고 서류 만들기를 눌러 주세요.
                     </td>
                   </tr>
@@ -491,6 +511,17 @@ const ReviewPortal = () => {
                       )}
                     </td>
                     <td><small>{row.note}</small></td>
+                    <td>
+                      <button
+                        type="button"
+                        className="review-remove-btn"
+                        disabled={busy}
+                        onClick={() => handleDeleteRow(row)}
+                        aria-label={`${row.name} 기록 삭제`}
+                      >
+                        삭제
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

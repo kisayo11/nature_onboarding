@@ -40,4 +40,23 @@ assert.throws(() => context.assertReviewPin(''), /올바르지 않습니다/)
 assert.doesNotThrow(() => context.assertReviewPin('482910'))
 assert.doesNotThrow(() => context.assertReviewPin(' 482910 '))
 
+// 5. isFileInsideFolder (심사팀 전용 폴더 경계 보호 검증)
+const makeNode = (id, parents = []) => ({
+  getId: () => id,
+  getParents: () => {
+    let i = 0
+    return { hasNext: () => i < parents.length, next: () => parents[i++] }
+  }
+})
+const reviewRoot = makeNode('REVIEW_ROOT')
+const yearDir = makeNode('YEAR_2026', [reviewRoot])
+const monthDir = makeNode('MONTH_12', [yearDir])
+const pdfDir = makeNode('PDF_DIR', [monthDir])
+const reviewPdf = makeNode('PDF_FILE', [pdfDir])
+const adminArchive = makeNode('ADMIN_ARCHIVE')
+const adminPdf = makeNode('ADMIN_PDF', [adminArchive])
+
+assert.equal(context.isFileInsideFolder(reviewPdf, 'REVIEW_ROOT', 4), true)
+assert.equal(context.isFileInsideFolder(adminPdf, 'REVIEW_ROOT', 4), false)
+
 console.log('All review automation logic checks passed.')
