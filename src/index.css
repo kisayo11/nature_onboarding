@@ -2208,3 +2208,24 @@ body {
     font-size: 0.82rem;
     cursor: pointer;
 }
+
+.review-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-bottom: 0.9rem;
+}
+
+.review-filters select,
+.review-filters input {
+    font-size: 16px;
+    padding: 0.5rem 0.8rem;
+    border-radius: 10px;
+    border: 1.5px solid #CBD5E1;
+    background: #FFFFFF;
+}
+
+.review-filters input {
+    flex: 1;
+    min-width: 180px;
+}

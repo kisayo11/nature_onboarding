@@ -35,10 +35,26 @@ context.loadConfig = () => ({ REVIEW_PIN: '' })
 assert.throws(() => context.assertReviewPin('123456'), /설정되지 않았습니다/)
 
 context.loadConfig = () => ({ REVIEW_PIN: '482910' })
+const fakeCacheStore = {}
+context.CacheService = {
+  getScriptCache: () => ({
+    get: (k) => fakeCacheStore[k] || null,
+    put: (k, v) => { fakeCacheStore[k] = String(v) },
+    remove: (k) => { delete fakeCacheStore[k] }
+  })
+}
 assert.throws(() => context.assertReviewPin('000000'), /올바르지 않습니다/)
 assert.throws(() => context.assertReviewPin(''), /올바르지 않습니다/)
 assert.doesNotThrow(() => context.assertReviewPin('482910'))
 assert.doesNotThrow(() => context.assertReviewPin(' 482910 '))
+
+// 4-b. PIN 5회 연속 실패 시 잠금 검증
+for (let i = 0; i < 5; i++) {
+  assert.throws(() => context.assertReviewPin('999999'), /올바르지 않습니다/)
+}
+assert.throws(() => context.assertReviewPin('482910'), /5분간 잠겼습니다/)
+delete fakeCacheStore.REVIEW_PIN_FAILS
+assert.doesNotThrow(() => context.assertReviewPin('482910'))
 
 // 5. isFileInsideFolder (심사팀 전용 폴더 경계 보호 검증)
 const makeNode = (id, parents = []) => ({

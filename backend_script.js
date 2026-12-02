@@ -10,7 +10,9 @@ const REVIEW_FOLDER_NAME = "심사팀_월별입퇴사서류";
 const REVIEW_SPREADSHEET_NAME = "심사팀_입퇴사서류_발급대장";
 const REVIEW_REQUEST_SHEET = "서류발급";
 const REVIEW_SHARE_EMAIL = "Leesr0420@gmail.com";
-const REVIEW_BATCH_SIZE = 10;
+const REVIEW_BATCH_SIZE = 5;
+const REVIEW_PIN_MAX_FAILS = 5;
+const REVIEW_PIN_LOCK_SECONDS = 300;
 const REVIEW_HEADERS = [
   "구분", "이름", "부서", "직종", "기준일", "요청일",
   "상태", "서명등록링크", "개인정보동의서", "보안/정보보호서약", "접근권한요청서", "비고"
@@ -1427,11 +1429,12 @@ function generateDocument(templateId, label, data, signatureId, timestamp, folde
   textElement.deleteText(signatureLocation.getStartOffset(), signatureLocation.getEndOffsetInclusive());
   const image = textElement.getParent().asParagraph().appendInlineImage(DriveApp.getFileById(signatureId).getBlob());
   image.setWidth(100).setHeight(60);
+  const hasUnreplacedTags = /\{\{[^}]+\}\}/.test(body.getText());
   doc.saveAndClose();
 
   const pdfFile = folders.pdf.createFile(docFile.getAs(MimeType.PDF)).setName(fileName + ".pdf");
   createdFileIds.push(pdfFile.getId());
-  return { docId: docFile.getId(), pdfId: pdfFile.getId(), docUrl: docFile.getUrl(), url: pdfFile.getUrl() };
+  return { docId: docFile.getId(), pdfId: pdfFile.getId(), docUrl: docFile.getUrl(), url: pdfFile.getUrl(), hasUnreplacedTags: hasUnreplacedTags };
 }
 
 function replaceTextWithNearbyStyle(body, tag, replacement) {
@@ -2859,13 +2862,21 @@ function assertReviewPin(pin) {
   if (!expected) {
     throw new Error("심사팀 접속 PIN이 설정되지 않았습니다. 관리자에게 '심사팀 전용 폴더·시트 초기 세팅' 실행을 요청해 주세요.");
   }
+  const cache = typeof CacheService !== "undefined" ? CacheService.getScriptCache() : null;
+  const failCount = cache ? Number(cache.get("REVIEW_PIN_FAILS") || 0) : 0;
+  if (failCount >= REVIEW_PIN_MAX_FAILS) {
+    throw new Error("PIN을 5회 연속 잘못 입력해 5분간 잠겼습니다. 잠시 후 다시 시도해 주세요.");
+  }
   if (String(pin || "").trim() !== expected) {
+    if (cache) cache.put("REVIEW_PIN_FAILS", String(failCount + 1), REVIEW_PIN_LOCK_SECONDS);
     throw new Error("접속 PIN이 올바르지 않습니다.");
   }
+  if (cache && failCount > 0) cache.remove("REVIEW_PIN_FAILS");
 }
 
 function setupReviewTeamWorkspace() {
   const workspace = getOrCreateReviewWorkspace();
+  ensureReviewSheetLayout(workspace.sheet);
   const configSheet = getSpreadsheet().getSheetByName(CONFIG_SHEET);
   let pin = String(loadConfig().REVIEW_PIN || "").trim();
   if (!pin && configSheet) {
@@ -2915,7 +2926,6 @@ function getReviewWorkspaceIfExists() {
 function getOrCreateReviewWorkspace() {
   const existing = getReviewWorkspaceIfExists();
   if (existing) {
-    ensureReviewSheetLayout(existing.sheet);
     return existing;
   }
 
@@ -2990,90 +3000,112 @@ function reviewSubmitResponse(data) {
   const items = Array.isArray(data.items) ? data.items : [];
   if (!items.length) throw new Error("발급할 대상자를 1명 이상 추가해 주세요.");
 
-  const workspace = getOrCreateReviewWorkspace();
-  const sheet = workspace.sheet;
-  const targetRowNumbers = [];
-  const existingValues = sheet.getLastRow() >= 2
-    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getDisplayValues()
-    : [];
-  const extraMetaByRow = {};
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("다른 서류 발급 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.");
+  try {
+    const workspace = getOrCreateReviewWorkspace();
+    const sheet = workspace.sheet;
+    const targetRowNumbers = [];
+    const skippedNames = [];
+    const existingValues = sheet.getLastRow() >= 2
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getDisplayValues()
+      : [];
+    const extraMetaByRow = {};
 
-  items.forEach(function (item) {
-    const type = normalizeReviewType(item.type);
-    const name = String(item.name || "").trim();
-    const effectiveIso = formatIsoDate(item.effectiveDate);
-    if (!type || !name || !effectiveIso) {
-      throw new Error("구분(입사/퇴사/변경), 이름, 기준일은 필수입니다.");
-    }
-    const requestIso = formatIsoDate(item.requestDate) || previousWeekdayIso(effectiveIso);
-    const dept = String(item.dept || "").trim();
-    const job = String(item.job || "").trim();
-    const memo = String(item.memo || "").trim();
-
-    let rowNumber = 0;
-    for (let i = 0; i < existingValues.length; i++) {
-      if (normalizeReviewType(existingValues[i][0]) === type &&
-          normalizePersonName(existingValues[i][1]) === normalizePersonName(name) &&
-          formatIsoDate(existingValues[i][4]) === effectiveIso &&
-          String(existingValues[i][6] || "").trim() !== "발급완료") {
-        rowNumber = i + 2;
-        break;
+    items.forEach(function (item) {
+      const type = normalizeReviewType(item.type);
+      const name = String(item.name || "").trim();
+      const effectiveIso = formatIsoDate(item.effectiveDate);
+      if (!type || !name || !effectiveIso) {
+        throw new Error("구분(입사/퇴사/변경), 이름, 기준일은 필수입니다.");
       }
-    }
+      const requestIso = formatIsoDate(item.requestDate) || previousWeekdayIso(effectiveIso);
+      const dept = String(item.dept || "").trim();
+      const job = String(item.job || "").trim();
+      const memo = String(item.memo || "").trim();
 
-    if (!rowNumber) {
-      rowNumber = Math.max(sheet.getLastRow() + 1, 2);
-      sheet.getRange(rowNumber, 1, 1, 6).setValues([[type, name, dept, job, effectiveIso, requestIso]]);
-      if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
-      existingValues.push([type, name, dept, job, effectiveIso, requestIso, ""]);
-    } else {
-      sheet.getRange(rowNumber, 3, 1, 4).setValues([[dept || existingValues[rowNumber - 2][2], job || existingValues[rowNumber - 2][3], effectiveIso, requestIso]]);
-      if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
-    }
+      let rowNumber = 0;
+      let alreadyIssued = false;
+      for (let i = 0; i < existingValues.length; i++) {
+        if (normalizeReviewType(existingValues[i][0]) === type &&
+            normalizePersonName(existingValues[i][1]) === normalizePersonName(name) &&
+            formatIsoDate(existingValues[i][4]) === effectiveIso) {
+          if (String(existingValues[i][6] || "").trim() === "발급완료") {
+            alreadyIssued = true;
+            break;
+          }
+          rowNumber = i + 2;
+          break;
+        }
+      }
+      if (alreadyIssued) {
+        skippedNames.push(`${name}(${type})`);
+        return;
+      }
 
-    targetRowNumbers.push(rowNumber);
-    extraMetaByRow[rowNumber] = {
-      birthKey: privacyBirthKey(item.birth),
-      phone: String(item.phone || "").trim(),
-      memo: memo
-    };
-  });
+      if (!rowNumber) {
+        rowNumber = Math.max(sheet.getLastRow() + 1, 2);
+        sheet.getRange(rowNumber, 1, 1, 6).setValues([[type, name, dept, job, effectiveIso, requestIso]]);
+        if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
+        existingValues.push([type, name, dept, job, effectiveIso, requestIso, ""]);
+      } else {
+        sheet.getRange(rowNumber, 3, 1, 4).setValues([[dept || existingValues[rowNumber - 2][2], job || existingValues[rowNumber - 2][3], effectiveIso, requestIso]]);
+        if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
+      }
 
-  SpreadsheetApp.flush();
-  const processed = processReviewSheetRows(workspace, targetRowNumbers, extraMetaByRow, "웹 포털");
-  return jsonResponse({
-    result: "success",
-    summary: processed.summary,
-    remaining: processed.remaining,
-    sheetUrl: workspace.spreadsheet.getUrl(),
-    folderUrl: workspace.folder.getUrl(),
-    rows: readReviewSheetRowsForClient(workspace.sheet)
-  });
+      targetRowNumbers.push(rowNumber);
+      extraMetaByRow[rowNumber] = {
+        birthKey: privacyBirthKey(item.birth),
+        phone: String(item.phone || "").trim(),
+        memo: memo
+      };
+    });
+
+    SpreadsheetApp.flush();
+    const processed = targetRowNumbers.length
+      ? processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaByRow, "웹 포털")
+      : { summary: { issued: 0, missingSig: 0, failed: 0, skipped: 0 }, remaining: 0 };
+    processed.summary.skipped = (processed.summary.skipped || 0) + skippedNames.length;
+    processed.summary.skippedNames = skippedNames;
+    return jsonResponse({
+      result: "success",
+      summary: processed.summary,
+      remaining: processed.remaining,
+      sheetUrl: workspace.spreadsheet.getUrl(),
+      folderUrl: workspace.folder.getUrl(),
+      rows: readReviewSheetRowsForClient(workspace.sheet)
+    });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function reviewRetryPendingResponse(data) {
   assertReviewPin(data.pin);
-  const workspace = getOrCreateReviewWorkspace();
-  const processed = processReviewSheetRows(workspace, null, {}, String(data.source || "시트 메뉴"));
-  return jsonResponse({
-    result: "success",
-    summary: processed.summary,
-    remaining: processed.remaining,
-    sheetUrl: workspace.spreadsheet.getUrl(),
-    folderUrl: workspace.folder.getUrl(),
-    rows: readReviewSheetRowsForClient(workspace.sheet)
-  });
-}
-
-function processReviewSheetRows(workspace, targetRowNumbers, extraMetaByRow, actorLabel) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error("다른 서류 발급 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.");
   try {
-    const sheet = workspace.sheet;
-    const lastRow = sheet.getLastRow();
-    if (lastRow < 2) {
-      return { summary: { issued: 0, missingSig: 0, failed: 0, skipped: 0 }, remaining: 0 };
-    }
+    const workspace = getOrCreateReviewWorkspace();
+    const processed = processReviewSheetRowsUnlocked(workspace, null, {}, String(data.source || "시트 메뉴"));
+    return jsonResponse({
+      result: "success",
+      summary: processed.summary,
+      remaining: processed.remaining,
+      sheetUrl: workspace.spreadsheet.getUrl(),
+      folderUrl: workspace.folder.getUrl(),
+      rows: readReviewSheetRowsForClient(workspace.sheet)
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaByRow, actorLabel) {
+  const sheet = workspace.sheet;
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return { summary: { issued: 0, missingSig: 0, failed: 0, skipped: 0 }, remaining: 0 };
+  }
 
     const displayRows = sheet.getRange(2, 1, lastRow - 1, REVIEW_HEADERS.length).getDisplayValues();
     const targetSet = targetRowNumbers ? {} : null;
@@ -3268,9 +3300,6 @@ function processReviewSheetRows(workspace, targetRowNumbers, extraMetaByRow, act
       notifyReviewIssuanceSlack(workspace, actorLabel, issuedLabels, missingNames);
     }
     return { summary: summary, remaining: remaining };
-  } finally {
-    lock.releaseLock();
-  }
 }
 
 function markReviewRowStatus(sheet, rowNumber, status, signUrl, note, bgColor) {
@@ -3353,7 +3382,9 @@ function getReviewMonthFolders(rootFolder, dateParts) {
 
 function generateReviewDocFromTemplate(templateId, label, data, signatureId, dateObj, folders, createdFileIds) {
   const doc = generateDocument(templateId, label, data, signatureId, dateObj, folders, createdFileIds);
-  assertNoUnreplacedTags(doc.docId, label);
+  if (doc.hasUnreplacedTags) {
+    throw new Error(`${label}에 치환되지 않은 템플릿 태그가 남아 있습니다.`);
+  }
   return { docId: doc.docId, pdfId: doc.pdfId, docUrl: doc.docUrl, pdfUrl: doc.url, reused: false };
 }
 
@@ -3363,21 +3394,18 @@ function generateReviewAccessDocument(record, actionType, folders, createdFileId
   const docFile = DriveApp.getFileById(ACCESS_TEMPLATE_ID).makeCopy(fileName, folders.original);
   createdFileIds.push(docFile.getId());
   const outputDoc = DocumentApp.openById(docFile.getId());
-  const pageTable = getFirstBodyTable(outputDoc.getBody());
+  const body = outputDoc.getBody();
+  const pageTable = getFirstBodyTable(body);
   if (!pageTable) throw new Error("접근권한 요청서 템플릿의 본문 표를 찾을 수 없습니다.");
   populateAccessRequestPage(pageTable, record, getAccessRequesterSignatureCandidate(record.requester), {});
+  const hasUnreplaced = /\{\{[^}]+\}\}/.test(body.getText());
   outputDoc.saveAndClose();
-  assertNoUnreplacedTags(docFile.getId(), "접근권한 요청서");
+  if (hasUnreplaced) {
+    throw new Error("접근권한 요청서에 치환되지 않은 템플릿 태그가 남아 있습니다.");
+  }
   const pdfFile = folders.pdf.createFile(docFile.getAs(MimeType.PDF)).setName(fileName + ".pdf");
   createdFileIds.push(pdfFile.getId());
   return { docId: docFile.getId(), pdfId: pdfFile.getId(), docUrl: docFile.getUrl(), pdfUrl: pdfFile.getUrl(), reused: false };
-}
-
-function assertNoUnreplacedTags(documentId, label) {
-  const text = DocumentApp.openById(documentId).getBody().getText();
-  if (/\{\{[^}]+\}\}/.test(text)) {
-    throw new Error(`${label}에 치환되지 않은 템플릿 태그가 남아 있습니다.`);
-  }
 }
 
 function copyExistingSubmittedPair(pdfOrDocUrl, explicitDocUrl, targetBaseName, targetFolders, createdFileIds) {

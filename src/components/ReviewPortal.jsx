@@ -12,6 +12,7 @@ const EMPTY_DRAFT = {
   type: '입사',
   name: '',
   dept: '',
+  sourceDept: '',
   job: '',
   effectiveDate: '',
   requestDate: '',
@@ -63,6 +64,8 @@ const ReviewPortal = () => {
   const [rows, setRows] = useState([])
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [queue, setQueue] = useState([])
+  const [monthFilter, setMonthFilter] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
 
   const loadWorkspace = async (activePin) => {
     setLoading(true)
@@ -105,6 +108,35 @@ const ReviewPortal = () => {
     [rows]
   )
 
+  const monthOptions = useMemo(() => {
+    const months = new Set()
+    rows.forEach((row) => {
+      const m = String(row.effectiveDate || '').slice(0, 7)
+      if (/^\d{4}-\d{2}$/.test(m)) months.add(m)
+    })
+    return Array.from(months).sort().reverse()
+  }, [rows])
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return rows.filter((row) => {
+      if (monthFilter && String(row.effectiveDate || '').slice(0, 7) !== monthFilter) return false
+      if (q && !`${row.name} ${row.dept} ${row.job}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [rows, monthFilter, searchQuery])
+
+  const handleLogout = () => {
+    sessionStorage.removeItem(SESSION_PIN_KEY)
+    setPin('')
+    setPinInput('')
+    setAuthError('')
+    setRows([])
+    setEmployees([])
+    setQueue([])
+    setDraft(EMPTY_DRAFT)
+  }
+
   const handleLogin = (event) => {
     event.preventDefault()
     if (!pinInput.trim()) {
@@ -123,17 +155,38 @@ const ReviewPortal = () => {
       const autoDate = draft.type === '퇴사'
         ? (found.resignDate || draft.effectiveDate)
         : (draft.type === '입사' ? (found.hireDate || draft.effectiveDate) : draft.effectiveDate)
-      setDraft((prev) => ({
-        ...prev,
-        name: found.name,
-        dept: prev.type === '변경' ? prev.dept : (found.dept || prev.dept),
-        job: found.job || prev.job,
-        effectiveDate: autoDate,
-        requestDate: autoDate ? previousWeekday(autoDate) : prev.requestDate
-      }))
+      setDraft((prev) => {
+        const nextDept = prev.type === '변경' ? prev.dept : (found.dept || prev.dept)
+        const nextMemo = prev.type === '변경' && found.dept && nextDept.trim()
+          ? `${found.dept} > ${nextDept.trim()}`
+          : prev.memo
+        return {
+          ...prev,
+          name: found.name,
+          dept: nextDept,
+          sourceDept: found.dept || '',
+          job: found.job || prev.job,
+          effectiveDate: autoDate,
+          requestDate: autoDate ? previousWeekday(autoDate) : prev.requestDate,
+          memo: nextMemo
+        }
+      })
       return
     }
-    setDraft((prev) => ({ ...prev, name: value }))
+    setDraft((prev) => ({ ...prev, name: value, sourceDept: '' }))
+  }
+
+  const handleDeptChange = (value) => {
+    setDraft((prev) => {
+      let nextMemo = prev.memo
+      if (prev.type === '변경' && prev.sourceDept) {
+        const prevAuto = prev.dept.trim() ? `${prev.sourceDept} > ${prev.dept.trim()}` : ''
+        if (!prev.memo || prev.memo === prevAuto) {
+          nextMemo = value.trim() ? `${prev.sourceDept} > ${value.trim()}` : ''
+        }
+      }
+      return { ...prev, dept: value, memo: nextMemo }
+    })
   }
 
   const handleTypeChange = (nextType) => {
@@ -141,11 +194,16 @@ const ReviewPortal = () => {
       const autoDate = matchedEmployee
         ? (nextType === '퇴사' ? matchedEmployee.resignDate : nextType === '입사' ? matchedEmployee.hireDate : prev.effectiveDate)
         : prev.effectiveDate
+      const sourceDept = prev.sourceDept || (matchedEmployee ? matchedEmployee.dept : '')
+      const nextDept = nextType === '변경' && prev.dept === sourceDept ? '' : prev.dept
       return {
         ...prev,
         type: nextType,
+        dept: nextDept,
+        sourceDept,
         effectiveDate: autoDate || prev.effectiveDate,
-        requestDate: (autoDate || prev.effectiveDate) ? previousWeekday(autoDate || prev.effectiveDate) : prev.requestDate
+        requestDate: (autoDate || prev.effectiveDate) ? previousWeekday(autoDate || prev.effectiveDate) : prev.requestDate,
+        memo: nextType === '변경' && sourceDept && nextDept.trim() ? `${sourceDept} > ${nextDept.trim()}` : ''
       }
     })
   }
@@ -179,16 +237,26 @@ const ReviewPortal = () => {
   const formatSummaryMessage = (summary, remaining) => {
     const parts = [`발급 완료 ${summary.issued}건`]
     if (summary.missingSig) parts.push(`서명 누락 보류 ${summary.missingSig}건`)
+    if (summary.skipped) {
+      const names = Array.isArray(summary.skippedNames) && summary.skippedNames.length
+        ? ` (${summary.skippedNames.join(', ')})`
+        : ''
+      parts.push(`기발급 중복 제외 ${summary.skipped}건${names}`)
+    }
     if (summary.failed) parts.push(`확인 필요 ${summary.failed}건`)
-    if (remaining) parts.push(`남은 대상 ${remaining}건 (재시도 버튼을 한 번 더 눌러주세요)`)
+    if (remaining) parts.push(`남은 대상 ${remaining}건 (다시 발급 버튼을 한 번 더 눌러주세요)`)
     return parts.join(' · ')
   }
 
   const handleIssue = async () => {
-    let itemsToSend = queue
-    if (!itemsToSend.length) {
+    const itemsToSend = [...queue]
+    if (draft.name.trim()) {
       if (!validateDraft()) return
-      itemsToSend = [{ ...draft, name: draft.name.trim(), dept: draft.dept.trim(), job: draft.job.trim() }]
+      itemsToSend.push({ ...draft, name: draft.name.trim(), dept: draft.dept.trim(), job: draft.job.trim() })
+    }
+    if (!itemsToSend.length) {
+      alert('이름, 부서, 기준일을 입력해 주세요.')
+      return
     }
     setBusy(true)
     setStatusNotice('')
@@ -231,7 +299,9 @@ const ReviewPortal = () => {
 
   const handleDeleteRow = async (row) => {
     const ok = window.confirm(
-      `[${row.type}] ${row.name} (${row.effectiveDate || '날짜없음'}) 기록을 삭제할까요?\n심사팀 시트 행이 삭제되고, 심사팀 폴더에 생성된 PDF·원본 파일은 휴지통으로 이동됩니다.`
+      `[${row.type}] ${row.name} (${row.effectiveDate || '날짜없음'}) 기록을 삭제할까요?\n` +
+      `• 심사팀 시트 행 삭제 및 심사팀 폴더 PDF·원본 휴지통 이동\n` +
+      `• 접근권한 관리대장 행은 유지되므로 오발급 시 대장에서 별도 확인해 주세요.`
     )
     if (!ok) return
     setBusy(true)
@@ -239,7 +309,8 @@ const ReviewPortal = () => {
     try {
       const data = await deleteReviewRow(pin, row)
       setRows(data.rows || [])
-      setStatusNotice(`${row.name}(${row.type}) 삭제 완료 (파일 ${data.trashedCount || 0}개 휴지통 이동)`)
+      const ledgerHint = row.status === '발급완료' ? ' · ※ 접근권한 관리대장 행은 유지되므로 오발급 시 대장에서 별도 확인해 주세요.' : ''
+      setStatusNotice(`${row.name}(${row.type}) 삭제 완료 (파일 ${data.trashedCount || 0}개 휴지통 이동)${ledgerHint}`)
     } catch (error) {
       alert(error.message || '삭제 중 오류가 발생했습니다.')
     } finally {
@@ -298,6 +369,9 @@ const ReviewPortal = () => {
           <button type="button" className="btn-secondary" onClick={() => loadWorkspace(pin)} disabled={loading || busy}>
             <i className="ph-bold ph-arrows-clockwise" /> 새로고침
           </button>
+          <button type="button" className="btn-secondary" onClick={handleLogout} disabled={busy}>
+            <i className="ph-bold ph-lock-simple" /> 잠금
+          </button>
         </div>
       </header>
 
@@ -342,8 +416,8 @@ const ReviewPortal = () => {
               <input
                 id="rv-dept"
                 value={draft.dept}
-                onChange={(e) => setDraft((p) => ({ ...p, dept: e.target.value }))}
-                placeholder="예: 간호부, 원무과"
+                onChange={(e) => handleDeptChange(e.target.value)}
+                placeholder={draft.type === '변경' && draft.sourceDept ? `현재: ${draft.sourceDept} → 새 부서 입력` : '예: 간호부, 원무과'}
               />
             </div>
 
@@ -421,7 +495,11 @@ const ReviewPortal = () => {
               <i className="ph-bold ph-plus" /> 목록에 담기 (여러 명 한 번에)
             </button>
             <button type="button" className="btn-primary" onClick={handleIssue} disabled={busy}>
-              <i className="ph-bold ph-file-arrow-up" /> {queue.length ? `담은 ${queue.length}명 서류 만들기` : '서류 만들기'}
+              <i className="ph-bold ph-file-arrow-up" /> {
+                queue.length + (draft.name.trim() ? 1 : 0) > 1
+                  ? `총 ${queue.length + (draft.name.trim() ? 1 : 0)}명 서류 만들기`
+                  : '서류 만들기'
+              }
             </button>
           </div>
 
@@ -452,12 +530,32 @@ const ReviewPortal = () => {
 
         <section className="step-card visible review-card">
           <div className="review-list-header">
-            <h2>2. 발급 현황 (최근 {rows.length}건)</h2>
+            <h2>2. 발급 현황 ({filteredRows.length}건{monthFilter || searchQuery.trim() ? ` / 전체 ${rows.length}건` : ''})</h2>
             {pendingCount > 0 && (
               <button type="button" className="btn-primary" onClick={handleRetryPending} disabled={busy} style={{ padding: '0.55rem 1rem', fontSize: '0.9rem' }}>
                 <i className="ph-bold ph-play" /> 미완료·서명누락 {pendingCount}건 다시 발급
               </button>
             )}
+          </div>
+
+          <div className="review-filters">
+            <select
+              aria-label="월별 필터"
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+            >
+              <option value="">전체 월</option>
+              {monthOptions.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+            <input
+              type="search"
+              aria-label="이름 또는 부서 검색"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="이름·부서·직종 검색"
+            />
           </div>
 
           <div className="review-table-wrap">
@@ -474,13 +572,15 @@ const ReviewPortal = () => {
                 </tr>
               </thead>
               <tbody>
-                {rows.length === 0 ? (
+                {filteredRows.length === 0 ? (
                   <tr>
                     <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
-                      아직 발급 기록이 없습니다. 위에서 대상자를 입력하고 서류 만들기를 눌러 주세요.
+                      {rows.length === 0
+                        ? '아직 발급 기록이 없습니다. 위에서 대상자를 입력하고 서류 만들기를 눌러 주세요.'
+                        : '선택한 조건에 맞는 발급 기록이 없습니다.'}
                     </td>
                   </tr>
-                ) : rows.map((row) => (
+                ) : filteredRows.map((row) => (
                   <tr key={row.rowNumber} className={row.status === '서명누락' ? 'is-missing' : ''}>
                     <td><strong>{row.type}</strong></td>
                     <td>
