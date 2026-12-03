@@ -615,6 +615,7 @@ function doPost(e) {
     if (data.action === "reviewBootstrap") return reviewBootstrapResponse(data);
     if (data.action === "reviewSubmit") return reviewSubmitResponse(data);
     if (data.action === "reviewRetryPending") return reviewRetryPendingResponse(data);
+    if (data.action === "reviewSyncPdf") return reviewSyncPdfResponse(data);
     if (data.action === "reviewDeleteRow") return reviewDeleteRowResponse(data);
     return processSubmission(data);
   } catch (error) {
@@ -1409,10 +1410,10 @@ function saveSignature(name, birth, dataUrl, folder) {
   return { id: file.getId(), url: driveContentUrl(file.getId()) };
 }
 
-function generateDocument(templateId, label, data, signatureId, timestamp, folders, createdFileIds) {
+function generateDocument(templateId, label, data, signatureId, timestamp, folders, createdFileIds, customFileName) {
   const dateText = Utilities.formatDate(timestamp, TIME_ZONE, "yyyy. MM. dd.");
   const department = data.dept || data.department || "";
-  const fileName = `${sanitizeFileName(data.name)}_${sanitizeFileName(department)}_${label}_${dateText}`;
+  const fileName = customFileName || `${sanitizeFileName(data.name)}_${sanitizeFileName(department)}_${label}_${dateText}`;
   const docFile = DriveApp.getFileById(templateId).makeCopy(fileName, folders.original);
   createdFileIds.push(docFile.getId());
 
@@ -2976,6 +2977,9 @@ function ensureReviewSheetLayout(sheet) {
   if (sheet.getMaxRows() >= 2) {
     sheet.getRange(2, 1, sheet.getMaxRows() - 1, 1).setDataValidation(typeRule);
   }
+  if (!sheet.getFilter()) {
+    sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 2), REVIEW_HEADERS.length).createFilter();
+  }
 }
 
 function reviewBootstrapResponse(data) {
@@ -3230,21 +3234,23 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
 
         if (item.type === "입사") {
           const existing = findExistingOnboardingEntry(onboardingIndex, item.name, item.birthKey, item.dept);
+          const consentBaseName = buildReviewDocBaseName(item.type, item.name, item.dept, "개인정보수집이용동의서", item.effectiveIso);
           consentResult = existing
-            ? copyExistingSubmittedPair(existing.consentPdfUrl, existing.consentDocUrl, `${sanitizeFileName(item.name)}_${sanitizeFileName(item.dept)}_개인정보수집이용동의서_${item.effectiveIso}`, folders, createdFileIds)
+            ? copyExistingSubmittedPair(existing.consentPdfUrl, existing.consentDocUrl, consentBaseName, folders, createdFileIds)
             : null;
           if (!consentResult) {
-            consentResult = generateReviewDocFromTemplate(TEMPLATE_REGISTRATION_CONSENT_ID, "개인정보수집이용동의서", docData, sigId, effectiveDateObj, folders, createdFileIds);
+            consentResult = generateReviewDocFromTemplate(TEMPLATE_REGISTRATION_CONSENT_ID, "개인정보수집이용동의서", docData, sigId, effectiveDateObj, folders, createdFileIds, consentBaseName);
             notes.push("동의서:신규");
           } else {
             notes.push("동의서:재사용");
           }
 
+          const pledgeBaseName = buildReviewDocBaseName(item.type, item.name, item.dept, "개인정보보호서약서", item.effectiveIso);
           pledgeResult = existing
-            ? copyExistingSubmittedPair(existing.privacyPdfUrl, "", `${sanitizeFileName(item.name)}_${sanitizeFileName(item.dept)}_개인정보보호서약서_${item.effectiveIso}`, folders, createdFileIds)
+            ? copyExistingSubmittedPair(existing.privacyPdfUrl, "", pledgeBaseName, folders, createdFileIds)
             : null;
           if (!pledgeResult) {
-            pledgeResult = generateReviewDocFromTemplate(TEMPLATE_PRIVACY_ID, "개인정보보호서약서", docData, sigId, effectiveDateObj, folders, createdFileIds);
+            pledgeResult = generateReviewDocFromTemplate(TEMPLATE_PRIVACY_ID, "개인정보보호서약서", docData, sigId, effectiveDateObj, folders, createdFileIds, pledgeBaseName);
             notes.push("보안서약:신규");
             if (!item.birthKey || !item.phone) notes.push("생년월일/연락처 일부미등록");
           } else {
@@ -3252,11 +3258,12 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
           }
         } else if (item.type === "퇴사") {
           const existingOff = findExistingOffboardingEntry(offboardingIndex, item.name, item.effectiveIso, item.dept);
+          const offPledgeBaseName = buildReviewDocBaseName(item.type, item.name, item.dept, "정보보호서약서(퇴사)", item.effectiveIso);
           pledgeResult = existingOff
-            ? copyExistingSubmittedPair(existingOff.securityPdfUrl, "", `${sanitizeFileName(item.name)}_${sanitizeFileName(item.dept)}_정보보호서약서(퇴사)_${item.effectiveIso}`, folders, createdFileIds)
+            ? copyExistingSubmittedPair(existingOff.securityPdfUrl, "", offPledgeBaseName, folders, createdFileIds)
             : null;
           if (!pledgeResult) {
-            pledgeResult = generateReviewDocFromTemplate(TEMPLATE_SECURITY_OFF_ID, "정보보호서약서_퇴사", docData, sigId, effectiveDateObj, folders, createdFileIds);
+            pledgeResult = generateReviewDocFromTemplate(TEMPLATE_SECURITY_OFF_ID, "정보보호서약서(퇴사)", docData, sigId, effectiveDateObj, folders, createdFileIds, offPledgeBaseName);
             notes.push("퇴사서약:신규");
           } else {
             notes.push("퇴사서약:재사용");
@@ -3282,7 +3289,7 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
           requester: accessRequesterNameForDate(item.requestIso || item.effectiveIso),
           accessRule: resolveAccessRule(item.dept, item.job, ruleSheet)
         };
-        const accessResult = generateReviewAccessDocument(accessRecord, actionType, folders, createdFileIds);
+        const accessResult = generateReviewAccessDocument(accessRecord, item.type, actionType, folders, createdFileIds);
         notes.push(`대장:${accessSync.year}-${accessSync.rowNumber}행`);
 
         sheet.getRange(item.rowNumber, 7, 1, 2).setValues([["발급완료", ""]]);
@@ -3386,17 +3393,22 @@ function getReviewMonthFolders(rootFolder, dateParts) {
   };
 }
 
-function generateReviewDocFromTemplate(templateId, label, data, signatureId, dateObj, folders, createdFileIds) {
-  const doc = generateDocument(templateId, label, data, signatureId, dateObj, folders, createdFileIds);
+function buildReviewDocBaseName(type, name, dept, docLabel, effectiveIso) {
+  const cleanType = normalizeReviewType(type) || sanitizeFileName(type);
+  const datePart = formatIsoDate(effectiveIso) || sanitizeFileName(effectiveIso).replace(/\.+$/, "");
+  return `[${cleanType}]_${sanitizeFileName(name)}_${sanitizeFileName(dept)}_${sanitizeFileName(docLabel)}_${datePart}`;
+}
+
+function generateReviewDocFromTemplate(templateId, label, data, signatureId, dateObj, folders, createdFileIds, customFileName) {
+  const doc = generateDocument(templateId, label, data, signatureId, dateObj, folders, createdFileIds, customFileName);
   if (doc.hasUnreplacedTags) {
     throw new Error(`${label}에 치환되지 않은 템플릿 태그가 남아 있습니다.`);
   }
   return { docId: doc.docId, pdfId: doc.pdfId, docUrl: doc.docUrl, pdfUrl: doc.url, reused: false };
 }
 
-function generateReviewAccessDocument(record, actionType, folders, createdFileIds) {
-  const dateText = formatInputDate(record.date);
-  const fileName = `${sanitizeFileName(record.name)}_${sanitizeFileName(record.dept)}_접근권한요청서(${actionType})_${dateText}`;
+function generateReviewAccessDocument(record, reviewType, actionType, folders, createdFileIds) {
+  const fileName = buildReviewDocBaseName(reviewType, record.name, record.dept, `접근권한요청서(${actionType})`, record.date);
   const docFile = DriveApp.getFileById(ACCESS_TEMPLATE_ID).makeCopy(fileName, folders.original);
   createdFileIds.push(docFile.getId());
   const outputDoc = DocumentApp.openById(docFile.getId());
@@ -3754,6 +3766,103 @@ function previousWeekdayIso(value) {
   return date.getFullYear() + "-" + ("0" + (date.getMonth() + 1)).slice(-2) + "-" + ("0" + date.getDate()).slice(-2);
 }
 
+function upsertReviewNoteTag(note, prefix, tagValue) {
+  const parts = String(note || "").split(" · ").map(function (p) { return p.trim(); }).filter(function (p) {
+    return p && p.indexOf(prefix) !== 0;
+  });
+  if (tagValue) parts.push(tagValue);
+  return parts.join(" · ");
+}
+
+function reviewSyncPdfResponse(data) {
+  assertReviewPin(data.pin);
+  const rowNumber = Number(data.rowNumber);
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+    throw new Error("PDF를 갱신할 행 번호가 올바르지 않습니다.");
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("다른 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.");
+  const createdPdfIds = [];
+  try {
+    const workspace = getOrCreateReviewWorkspace();
+    const sheet = workspace.sheet;
+    if (rowNumber > sheet.getLastRow()) {
+      throw new Error("이미 삭제되었거나 변경된 행입니다. 새로고침 후 확인해 주세요.");
+    }
+
+    const rowValues = sheet.getRange(rowNumber, 1, 1, REVIEW_HEADERS.length).getDisplayValues()[0];
+    if (data.name && normalizePersonName(rowValues[1]) !== normalizePersonName(data.name)) {
+      throw new Error("행 정보가 변경되었습니다. 새로고침 후 다시 시도해 주세요.");
+    }
+    if (data.effectiveDate && formatIsoDate(rowValues[4]) !== formatIsoDate(data.effectiveDate)) {
+      throw new Error("행 정보가 변경되었습니다. 새로고침 후 다시 시도해 주세요.");
+    }
+    const dateParts = accessDateParts(rowValues[4]);
+    if (!dateParts) throw new Error("기준일이 없어 PDF 저장 폴더를 확인할 수 없습니다.");
+
+    const folders = getReviewMonthFolders(workspace.folder, dateParts);
+    const reviewRootId = workspace.folder.getId();
+    const richCells = sheet.getRange(rowNumber, 9, 1, 3).getRichTextValues()[0];
+    const updatedRichCells = [];
+    const oldPdfIdsToTrash = [];
+    let syncedCount = 0;
+
+    for (let i = 0; i < richCells.length; i++) {
+      const links = extractRichTextDocLinks(richCells[i]);
+      const docId = extractDriveFileId(links.docUrl);
+      if (!docId) {
+        updatedRichCells.push(richCells[i]);
+        continue;
+      }
+      const docFile = DriveApp.getFileById(docId);
+      if (docFile.isTrashed() || docFile.getMimeType() !== MimeType.GOOGLE_DOCS) {
+        throw new Error("편집용 원본(Google Docs) 파일을 찾을 수 없습니다.");
+      }
+      const pdfName = docFile.getName().replace(/\.pdf$/i, "") + ".pdf";
+      const newPdf = folders.pdf.createFile(docFile.getAs(MimeType.PDF)).setName(pdfName);
+      createdPdfIds.push(newPdf.getId());
+
+      const oldPdfId = extractDriveFileId(links.pdfUrl);
+      if (oldPdfId && oldPdfId !== newPdf.getId()) oldPdfIdsToTrash.push(oldPdfId);
+
+      updatedRichCells.push(buildDocLinkRichText({ pdfUrl: newPdf.getUrl(), docUrl: links.docUrl }));
+      syncedCount++;
+    }
+
+    if (!syncedCount) {
+      throw new Error("PDF로 갱신할 편집용 원본(Google Docs) 링크가 없습니다.");
+    }
+
+    sheet.getRange(rowNumber, 9, 1, 3).setRichTextValues([updatedRichCells]);
+    const refreshedTag = "PDF갱신(" + Utilities.formatDate(new Date(), TIME_ZONE, "MM-dd HH:mm") + ")";
+    sheet.getRange(rowNumber, 12).setValue(upsertReviewNoteTag(rowValues[11], "PDF갱신(", refreshedTag));
+    SpreadsheetApp.flush();
+
+    oldPdfIdsToTrash.forEach(function (id) {
+      try {
+        const oldPdf = DriveApp.getFileById(id);
+        if (!oldPdf.isTrashed() && isFileInsideFolder(oldPdf, reviewRootId, 4)) {
+          oldPdf.setTrashed(true);
+        }
+      } catch (error) {
+        Logger.log("이전 PDF 정리 실패(" + id + "): " + error);
+      }
+    });
+
+    return jsonResponse({
+      result: "success",
+      syncedCount: syncedCount,
+      rows: readReviewSheetRowsForClient(sheet)
+    });
+  } catch (error) {
+    trashFiles(createdPdfIds);
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function reviewDeleteRowResponse(data) {
   assertReviewPin(data.pin);
   const rowNumber = Number(data.rowNumber);
@@ -3791,15 +3900,29 @@ function reviewDeleteRowResponse(data) {
     });
 
     let trashedCount = 0;
+    const candidateFolders = {};
     fileIds.forEach(function (id) {
       try {
         const file = DriveApp.getFileById(id);
         if (!file.isTrashed() && isFileInsideFolder(file, reviewRootId, 4)) {
+          const parents = file.getParents();
+          while (parents.hasNext()) {
+            const parent = parents.next();
+            candidateFolders[parent.getId()] = parent;
+          }
           file.setTrashed(true);
           trashedCount++;
         }
       } catch (error) {
         Logger.log("심사팀 파일 휴지통 이동 실패(" + id + "): " + error);
+      }
+    });
+
+    Object.keys(candidateFolders).forEach(function (folderId) {
+      try {
+        pruneEmptyReviewFolders(candidateFolders[folderId], reviewRootId, 4);
+      } catch (error) {
+        Logger.log("심사팀 빈 폴더 정리 실패(" + folderId + "): " + error);
       }
     });
 
@@ -3812,6 +3935,22 @@ function reviewDeleteRowResponse(data) {
     });
   } finally {
     lock.releaseLock();
+  }
+}
+
+function pruneEmptyReviewFolders(folder, reviewRootId, maxDepth) {
+  let current = folder;
+  let steps = maxDepth || 4;
+  while (current && steps > 0) {
+    const id = current.getId();
+    if (!id || id === reviewRootId || current.isTrashed()) break;
+    if (!isFileInsideFolder(current, reviewRootId, 4)) break;
+    if (current.getFiles().hasNext() || current.getFolders().hasNext()) break;
+    const parents = current.getParents();
+    const nextParent = parents.hasNext() ? parents.next() : null;
+    current.setTrashed(true);
+    current = nextParent;
+    steps--;
   }
 }
 

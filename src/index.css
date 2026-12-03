@@ -2079,6 +2079,25 @@ body {
     font-size: 0.9rem;
 }
 
+.review-row-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.35rem;
+    align-items: center;
+}
+
+.review-sync-btn {
+    border: 1px solid #99F6E4;
+    background: #F0FDFA;
+    color: #0F766E;
+    padding: 0.25rem 0.55rem;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.82rem;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
 .review-remove-btn {
     border: none;
     background: #FEE2E2;
@@ -2086,6 +2105,7 @@ body {
     padding: 0.25rem 0.6rem;
     border-radius: 6px;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
 }
 

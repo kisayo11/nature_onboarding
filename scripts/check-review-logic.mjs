@@ -112,4 +112,83 @@ const largeFakePng = 'data:image/png;base64,' + 'A'.repeat(100000)
 context.storeTemporaryMobileSignature('valid_token_12345678', largeFakePng)
 assert.equal(context.loadTemporaryMobileSignature('valid_token_12345678'), largeFakePng)
 
+// 8. 심사팀 파일명 통일 검증 ([구분]_이름_부서_서류명_YYYY-MM-DD, ..pdf 방지)
+assert.equal(
+  context.buildReviewDocBaseName('입사', '홍길동', '간호부', '접근권한요청서(부여)', '2026-11-09'),
+  '[입사]_홍길동_간호부_접근권한요청서(부여)_2026-11-09'
+)
+assert.equal(
+  context.buildReviewDocBaseName('퇴사', '홍길동', '간호부', '정보보호서약서(퇴사)', '2026. 11. 9.'),
+  '[퇴사]_홍길동_간호부_정보보호서약서(퇴사)_2026-11-09'
+)
+assert.equal(
+  context.buildReviewDocBaseName('부서변경', '홍길동', '심사/청구', '접근권한요청서(변경)', '2026-12-01'),
+  '[변경]_홍길동_심사_청구_접근권한요청서(변경)_2026-12-01'
+)
+
+// 9. 비고 태그 갱신 (중복 누적 방지)
+assert.equal(
+  context.upsertReviewNoteTag('동의서:재사용 · 대장:2026-75행', 'PDF갱신(', 'PDF갱신(12-04 06:50)'),
+  '동의서:재사용 · 대장:2026-75행 · PDF갱신(12-04 06:50)'
+)
+assert.equal(
+  context.upsertReviewNoteTag('동의서:재사용 · PDF갱신(12-03 10:00) · 대장:2026-75행', 'PDF갱신(', 'PDF갱신(12-04 06:50)'),
+  '동의서:재사용 · 대장:2026-75행 · PDF갱신(12-04 06:50)'
+)
+
+// 10. 빈 심사팀 하위 폴더 자동 정리 검증 (루트·비어있지 않은 폴더·외부 폴더 보호)
+const makeFolder = (id, parent = null) => {
+  const folder = {
+    id,
+    trashed: false,
+    files: [],
+    subfolders: [],
+    parent,
+    getId: () => id,
+    isTrashed: () => folder.trashed,
+    setTrashed: (v) => { folder.trashed = !!v },
+    getParents: () => {
+      const list = parent ? [parent] : []
+      let i = 0
+      return { hasNext: () => i < list.length, next: () => list[i++] }
+    },
+    getFiles: () => {
+      const active = folder.files.filter((f) => !f.trashed)
+      let i = 0
+      return { hasNext: () => i < active.length, next: () => active[i++] }
+    },
+    getFolders: () => {
+      const active = folder.subfolders.filter((f) => !f.trashed)
+      let i = 0
+      return { hasNext: () => i < active.length, next: () => active[i++] }
+    }
+  }
+  if (parent) parent.subfolders.push(folder)
+  return folder
+}
+
+const fRoot = makeFolder('REVIEW_ROOT')
+const f2025 = makeFolder('YEAR_2025', fRoot)
+const f202501 = makeFolder('MONTH_202501', f2025)
+const f2025Pdf = makeFolder('PDF_202501', f202501)
+const f2026 = makeFolder('YEAR_2026', fRoot)
+const f202611 = makeFolder('MONTH_202611', f2026)
+const f2026Pdf = makeFolder('PDF_202611', f202611)
+f2026Pdf.files.push({ trashed: false })
+const fOutside = makeFolder('OUTSIDE_ROOT')
+
+context.pruneEmptyReviewFolders(f2025Pdf, 'REVIEW_ROOT', 4)
+assert.equal(f2025Pdf.trashed, true)
+assert.equal(f202501.trashed, true)
+assert.equal(f2025.trashed, true)
+assert.equal(fRoot.trashed, false) // 루트 보호
+
+context.pruneEmptyReviewFolders(f2026Pdf, 'REVIEW_ROOT', 4)
+assert.equal(f2026Pdf.trashed, false) // 파일이 남아있으면 보존
+assert.equal(f202611.trashed, false)
+assert.equal(f2026.trashed, false)
+
+context.pruneEmptyReviewFolders(fOutside, 'REVIEW_ROOT', 4)
+assert.equal(fOutside.trashed, false) // 외부 폴더 보호
+
 console.log('All review automation logic checks passed.')

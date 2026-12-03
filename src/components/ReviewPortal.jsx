@@ -3,7 +3,8 @@ import {
   bootstrapReviewPortal,
   deleteReviewRow,
   retryPendingReviewItems,
-  submitReviewItems
+  submitReviewItems,
+  syncReviewRowPdf
 } from '../services/apiClient'
 import SubmissionProgress from './SubmissionProgress'
 
@@ -294,6 +295,20 @@ const ReviewPortal = () => {
       setTimeout(() => setCopiedRow(null), 1800)
     } catch {
       prompt('아래 서명 등록 링크를 복사해 주세요:', url)
+    }
+  }
+
+  const handleSyncPdf = async (row) => {
+    setBusy(true)
+    setStatusNotice('')
+    try {
+      const data = await syncReviewRowPdf(pin, row)
+      setRows(data.rows || [])
+      setStatusNotice(`${row.name}(${row.type}) PDF ${data.syncedCount || 0}건이 수정된 원본 기준으로 갱신되었습니다.`)
+    } catch (error) {
+      alert(error.message || 'PDF 갱신 중 오류가 발생했습니다.')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -612,15 +627,29 @@ const ReviewPortal = () => {
                     </td>
                     <td><small>{row.note}</small></td>
                     <td>
-                      <button
-                        type="button"
-                        className="review-remove-btn"
-                        disabled={busy}
-                        onClick={() => handleDeleteRow(row)}
-                        aria-label={`${row.name} 기록 삭제`}
-                      >
-                        삭제
-                      </button>
+                      <div className="review-row-actions">
+                        {row.status === '발급완료' && (
+                          <button
+                            type="button"
+                            className="review-sync-btn"
+                            disabled={busy}
+                            onClick={() => handleSyncPdf(row)}
+                            title="Google Docs 원본 수정 후 PDF 다시 만들기"
+                            aria-label={`${row.name} PDF 갱신`}
+                          >
+                            PDF 갱신
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="review-remove-btn"
+                          disabled={busy}
+                          onClick={() => handleDeleteRow(row)}
+                          aria-label={`${row.name} 기록 삭제`}
+                        >
+                          삭제
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

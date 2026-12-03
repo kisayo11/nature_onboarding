@@ -59,6 +59,16 @@ export function retryPendingReviewItems(pin) {
   return request({ action: 'reviewRetryPending', pin, source: '웹 포털' })
 }
 
+export function syncReviewRowPdf(pin, row) {
+  return request({
+    action: 'reviewSyncPdf',
+    pin,
+    rowNumber: row.rowNumber,
+    name: row.name,
+    effectiveDate: row.effectiveDate
+  })
+}
+
 export function deleteReviewRow(pin, row) {
   return request({
     action: 'reviewDeleteRow',
