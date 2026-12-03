@@ -4,20 +4,27 @@ import SubmissionProgress from './SubmissionProgress'
 import AccessRequestPreview from './AccessRequestPreview'
 import { sendSmsLink, submitDocument } from '../services/apiClient'
 
+const createSignToken = () => (
+  typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 10)}`
+)
+
 const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
   const params = new URLSearchParams(window.location.search)
   const [formData, setFormData] = useState({
     empJob: params.get('job') || '',
     empDept: params.get('dept') || '',
     empName: params.get('name') || '',
-    empBirth: params.get('birth') || '', // 서명 로드용 생년월일 (yyyy-mm-dd)
-    resignDate: params.get('resignDate') || '', // 사직일 (yyyy-mm-dd)
-    resignReason: params.get('resignReason') || '', // 퇴사 사유 타이핑
+    empBirth: params.get('birth') || '',
+    resignDate: params.get('resignDate') || '',
+    resignReason: params.get('resignReason') || '',
     checkCard: false,
     checkUniform: false,
     checkIrp: false
   })
   const [signature, setSignature] = useState('')
+  const [signToken] = useState(createSignToken)
   const [sigMethod, setSigMethod] = useState('pc') // 'pc', 'mobile', 'sms'
   const [isPolling, setIsPolling] = useState(false)
   const [smsSending, setSmsSending] = useState(false)
@@ -36,11 +43,11 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
 
   useEffect(() => {
     let interval;
-    if (sigMethod === 'mobile' && isConfirmed && formData.empName && formData.empBirth) {
+    if (sigMethod === 'mobile' && isConfirmed && googleAppsScriptUrl) {
       setIsPolling(true)
       interval = setInterval(async () => {
         try {
-          const response = await fetch(`${googleAppsScriptUrl}?action=getSignature&name=${encodeURIComponent(formData.empName)}&birth=${encodeURIComponent(formData.empBirth)}`)
+          const response = await fetch(`${googleAppsScriptUrl}?action=getSignature&token=${encodeURIComponent(signToken)}`)
           const data = await response.json()
           if (data.result === 'success' && data.exists && data.signatureData) {
             setSignature(data.signatureData)
@@ -58,7 +65,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
     return () => {
       if (interval) clearInterval(interval)
     }
-  }, [sigMethod, isConfirmed, formData.empName, formData.empBirth, googleAppsScriptUrl])
+  }, [sigMethod, isConfirmed, signToken, googleAppsScriptUrl])
 
   const handleSendSmsLink = async () => {
     const { empJob, empDept, empName, empBirth, resignDate, resignReason } = formData
@@ -282,7 +289,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
               <input type="text" id="empName" value={formData.empName} onChange={handleInputChange} required placeholder="예) 홍길동" />
             </div>
             <div className="form-group">
-              <label htmlFor="empBirth" style={{ color: '#B91C1C' }}>[생년월일 / Date of Birth (기존 서명 조회용)]</label>
+              <label htmlFor="empBirth" style={{ color: '#B91C1C' }}>[생년월일 / Date of Birth]</label>
               <input type="date" id="empBirth" value={formData.empBirth} onChange={handleInputChange} required />
             </div>
             <div className="form-group">
@@ -395,7 +402,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                     <div style={{ display: 'inline-block', padding: '10px', backgroundColor: 'white', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
                       <img
                         src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-                          `${window.location.origin}${window.location.pathname}?view=mobile-sign&type=offboarding&name=${encodeURIComponent(formData.empName)}&birth=${encodeURIComponent(formData.empBirth)}`
+                          `${window.location.origin}${window.location.pathname}?view=mobile-sign&type=offboarding&token=${encodeURIComponent(signToken)}`
                         )}`}
                         alt="Signature QR Code"
                         style={{ display: 'block', width: '180px', height: '180px' }}

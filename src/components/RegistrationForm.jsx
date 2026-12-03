@@ -41,10 +41,17 @@ const steps = [
   { step: 3, title: '서약 확인 및 서명', icon: 'ph-pen-nib' }
 ]
 
+const createSignToken = () => (
+  typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 10)}`
+)
+
 const RegistrationForm = ({ googleAppsScriptUrl }) => {
   const [currentStep, setCurrentStep] = useState(1)
   const [formData, setFormData] = useState(initialForm)
   const [signature, setSignature] = useState('')
+  const [signToken] = useState(createSignToken)
   const [sigMethod, setSigMethod] = useState('pc')
   const [isPolling, setIsPolling] = useState(false)
   const [smsSending, setSmsSending] = useState(false)
@@ -65,7 +72,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   }
 
   const birthKey = formData.residentNumber.replace(/[^0-9]/g, '').slice(0, 6)
-  const mobileSignUrl = `${window.location.origin}${window.location.pathname}?view=mobile-sign&type=register&name=${encodeURIComponent(formData.name)}&birth=${encodeURIComponent(birthKey)}`
+  const mobileSignUrl = `${window.location.origin}${window.location.pathname}?view=mobile-sign&type=register&token=${encodeURIComponent(signToken)}`
 
   const allDocsViewed = Object.values(viewedDocs).every(Boolean)
   const allConsented =
@@ -139,7 +146,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   }
 
   useEffect(() => {
-    if (currentStep !== 3 || !['mobile', 'sms'].includes(sigMethod) || !allConsented || !formData.name || birthKey.length !== 6 || !googleAppsScriptUrl) {
+    if (currentStep !== 3 || !['mobile', 'sms'].includes(sigMethod) || !allConsented || !googleAppsScriptUrl) {
       setIsPolling(false)
       return undefined
     }
@@ -147,7 +154,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
     setIsPolling(true)
     const interval = setInterval(async () => {
       try {
-        const response = await fetch(`${googleAppsScriptUrl}?action=getSignature&name=${encodeURIComponent(formData.name)}&birth=${encodeURIComponent(birthKey)}`)
+        const response = await fetch(`${googleAppsScriptUrl}?action=getSignature&token=${encodeURIComponent(signToken)}`)
         const data = await response.json()
         if (data.result === 'success' && data.exists && data.signatureData) {
           setSignature(data.signatureData)
@@ -160,7 +167,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
     }, 2500)
 
     return () => clearInterval(interval)
-  }, [currentStep, sigMethod, allConsented, formData.name, birthKey, googleAppsScriptUrl])
+  }, [currentStep, sigMethod, allConsented, signToken, googleAppsScriptUrl])
 
   const handleSendSmsLink = async () => {
     if (!formData.name || !formData.phone || birthKey.length !== 6) {

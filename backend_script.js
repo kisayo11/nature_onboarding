@@ -52,6 +52,11 @@ const PRIVACY_REISSUE_VERSION = "privacy-date-style-v3";
 const REISSUE_BATCH_SIZE = 20;
 const ACCESS_LEGACY_SCAN_CACHE_MS = 6 * 60 * 60 * 1000;
 const PRIVACY_SIGNATURE_URL = "https://kisayo11.github.io/nature_onboarding/?view=access-signature";
+const ALLOWED_WEB_ORIGIN_PREFIX = "https://kisayo11.github.io/nature_onboarding/";
+const MOBILE_SIG_TTL_SECONDS = 600;
+const MOBILE_SIG_CHUNK_SIZE = 85000;
+const SMS_COOLDOWN_SECONDS = 60;
+const SMS_HOURLY_LIMIT = 30;
 const ACCESS_RULE_START_COLUMN = 17; // Q열
 const ACCESS_RULE_HEADERS = ["권한기준", "대상", "작성", "수정", "열람", "출력", "출력조건"];
 const ACCESS_RULE_SHEET_HEADERS = [
@@ -551,18 +556,13 @@ function doGet(e) {
       return getAccessRuleResponse(params);
     }
     if (params.action === "getSignature") {
-      requireFields(params, ["name", "birth"]);
-      const folder = getStorageFolders(false).signature;
-      const fileName = signatureFileName(params.name, params.birth);
-      const files = folder.getFilesByName(fileName);
-      if (!files.hasNext()) return jsonResponse({ result: "success", exists: false });
-
-      const file = files.next();
+      const token = assertValidSignToken(params.token);
+      const signatureData = loadTemporaryMobileSignature(token);
+      if (!signatureData) return jsonResponse({ result: "success", exists: false });
       return jsonResponse({
         result: "success",
         exists: true,
-        signatureData: "data:image/png;base64," + Utilities.base64Encode(file.getBlob().getBytes()),
-        driveUrl: driveContentUrl(file.getId())
+        signatureData: signatureData
       });
     }
     return jsonResponse({ result: "error", message: "잘못된 요청입니다." });
@@ -1274,26 +1274,94 @@ function buildEmployeeBirthIndex() {
   return result;
 }
 
-function saveSignatureOnly(data) {
-  requireFields(data, ["name", "birth", "signature"]);
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) throw new Error("다른 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.");
-  try {
-    const saved = saveSignature(data.name, data.birth, data.signature);
-    return jsonResponse({ result: "success", driveUrl: saved.url });
-  } finally {
-    lock.releaseLock();
+function assertValidSignToken(value) {
+  const token = String(value || "").trim();
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) {
+    throw new Error("유효한 모바일 서명 토큰이 필요합니다.");
   }
+  return token;
+}
+
+function storeTemporaryMobileSignature(token, dataUrl) {
+  const text = String(dataUrl || "");
+  if (text.indexOf("data:image/png;base64,") !== 0 || text.length > 400000) {
+    throw new Error("올바른 PNG 서명 데이터가 아닙니다.");
+  }
+  const cache = CacheService.getScriptCache();
+  const count = Math.ceil(text.length / MOBILE_SIG_CHUNK_SIZE);
+  const payload = {};
+  payload["MSIG_N_" + token] = String(count);
+  for (let i = 0; i < count; i++) {
+    payload["MSIG_" + token + "_" + i] = text.slice(i * MOBILE_SIG_CHUNK_SIZE, (i + 1) * MOBILE_SIG_CHUNK_SIZE);
+  }
+  cache.putAll(payload, MOBILE_SIG_TTL_SECONDS);
+}
+
+function loadTemporaryMobileSignature(token) {
+  const cache = CacheService.getScriptCache();
+  const count = Number(cache.get("MSIG_N_" + token) || 0);
+  if (!count || count > 10) return "";
+  const keys = [];
+  for (let i = 0; i < count; i++) keys.push("MSIG_" + token + "_" + i);
+  const values = cache.getAll(keys);
+  let joined = "";
+  for (let i = 0; i < keys.length; i++) {
+    if (!values[keys[i]]) return "";
+    joined += values[keys[i]];
+  }
+  return joined;
+}
+
+function validateSmsTargetLink(link) {
+  const clean = String(link || "").trim();
+  if (!clean || /\s/.test(clean) || clean.indexOf(ALLOWED_WEB_ORIGIN_PREFIX) !== 0) {
+    throw new Error("허용되지 않은 서명 링크 주소입니다.");
+  }
+  return clean;
+}
+
+function validateKoreanMobilePhone(phone) {
+  const digits = String(phone || "").replace(/[^0-9]/g, "");
+  if (!/^01[016789]\d{7,8}$/.test(digits)) {
+    throw new Error("올바른 휴대폰 번호 형식이 아닙니다.");
+  }
+  return digits;
+}
+
+function enforceSmsRateLimit(phoneDigits) {
+  const cache = typeof CacheService !== "undefined" ? CacheService.getScriptCache() : null;
+  if (!cache) return;
+  if (cache.get("SMS_CD_" + phoneDigits)) {
+    throw new Error("동일 번호로 1분 이내에 중복 발송할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+  }
+  const hourly = Number(cache.get("SMS_HOURLY_COUNT") || 0);
+  if (hourly >= SMS_HOURLY_LIMIT) {
+    throw new Error("시간당 문자 발송 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.");
+  }
+  cache.put("SMS_CD_" + phoneDigits, "1", SMS_COOLDOWN_SECONDS);
+  cache.put("SMS_HOURLY_COUNT", String(hourly + 1), 3600);
+}
+
+function saveSignatureOnly(data) {
+  const token = assertValidSignToken(data.token);
+  requireFields(data, ["signature"]);
+  storeTemporaryMobileSignature(token, data.signature);
+  return jsonResponse({ result: "success" });
 }
 
 function sendSmsLink(data) {
   requireFields(data, ["name", "phone", "link", "type"]);
+  const cleanName = String(data.name).replace(/[\r\n]+/g, " ").trim().slice(0, 30);
+  const phoneDigits = validateKoreanMobilePhone(data.phone);
+  const safeLink = validateSmsTargetLink(data.link);
+  enforceSmsRateLimit(phoneDigits);
+
   const config = loadConfig();
   requireConfig(config, ["SOLAPI_API_KEY", "SOLAPI_API_SECRET", "SENDER_NUMBER"]);
   const label = data.type === "onboarding" ? "입사" : "퇴사";
-  const message = `[네이처요양병원] ${data.name}님, 아래 링크에서 ${label} 서류 작성을 완료해 주세요:\n${data.link}`;
+  const message = `[네이처요양병원] ${cleanName}님, 아래 링크에서 ${label} 서류 작성을 완료해 주세요:\n${safeLink}`;
   withRetry(function () {
-    sendSolapiSms(config.SOLAPI_API_KEY, config.SOLAPI_API_SECRET, config.SENDER_NUMBER, data.phone, message);
+    sendSolapiSms(config.SOLAPI_API_KEY, config.SOLAPI_API_SECRET, config.SENDER_NUMBER, phoneDigits, message);
   }, 3);
   return jsonResponse({ result: "success" });
 }

@@ -2,11 +2,10 @@ import React, { useState } from 'react'
 import SignaturePad from './SignaturePad'
 import { saveSignature } from '../services/apiClient'
 
-const MobileSignView = ({ googleAppsScriptUrl }) => {
+const MobileSignView = () => {
   const params = new URLSearchParams(window.location.search)
-  const name = params.get('name') || ''
-  const birth = params.get('birth') || ''
-  const type = params.get('type') || 'onboarding' // 'onboarding' or 'offboarding'
+  const token = params.get('token') || ''
+  const type = params.get('type') || 'onboarding'
 
   const [signature, setSignature] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -15,16 +14,20 @@ const MobileSignView = ({ googleAppsScriptUrl }) => {
   const docTemplates = type === 'register'
     ? { consent: '1t9FK54inmCx6RLAMxnvvwOVEG8O9MB6DZkSS-KVRNOI' }
     : type === 'onboarding'
-    ? {
-        training: '1uQvHrouIG94qp-txtvDrwu1n1F_cu_52QaYg7b9emVU', // 안전보건교육
-        privacy: '13b98fzAIaf1UtNVmlqqBFyLWQPMDmlnheIKp4jDBoUk'   // 개인정보서약
-      }
-    : {
-        resignation: '1RZL9NZKAOHarK2mlo0BI9dqljcN7jasJVZ-gtNUzSDk', // 사직원
-        securityOff: '1HHaNxruT-k21ftyt1IAJzf6sq0q0n6yaODCX19stLjs'  // 보안서약
-      }
+      ? {
+          training: '1uQvHrouIG94qp-txtvDrwu1n1F_cu_52QaYg7b9emVU',
+          privacy: '13b98fzAIaf1UtNVmlqqBFyLWQPMDmlnheIKp4jDBoUk'
+        }
+      : {
+          resignation: '1RZL9NZKAOHarK2mlo0BI9dqljcN7jasJVZ-gtNUzSDk',
+          securityOff: '1HHaNxruT-k21ftyt1IAJzf6sq0q0n6yaODCX19stLjs'
+        }
 
   const handleSubSignature = async () => {
+    if (!token) {
+      alert('유효한 서명 세션이 아닙니다. PC 화면의 QR 코드를 다시 스캔해 주세요.')
+      return
+    }
     if (!signature) {
       alert('서명을 해주세요!')
       return
@@ -32,10 +35,9 @@ const MobileSignView = ({ googleAppsScriptUrl }) => {
     setIsSubmitting(true)
     try {
       const result = await saveSignature({
-          action: 'saveSignatureOnly',
-          name,
-          birth,
-          signature
+        action: 'saveSignatureOnly',
+        token,
+        signature
       })
       if (result.result === 'success') {
         setIsDone(true)
@@ -50,6 +52,15 @@ const MobileSignView = ({ googleAppsScriptUrl }) => {
     }
   }
 
+  if (!token) {
+    return (
+      <div style={{ textAlign: 'center', padding: '3rem 1.5rem', maxWidth: '480px', margin: '0 auto' }}>
+        <h2 style={{ color: '#B91C1C', marginBottom: '0.75rem' }}>유효하지 않은 서명 링크</h2>
+        <p style={{ color: 'var(--text-muted)' }}>PC 화면의 QR 코드를 다시 스캔하거나 새 링크를 요청해 주세요.</p>
+      </div>
+    )
+  }
+
   if (isDone) {
     return (
       <div style={{ textAlign: 'center', padding: '3rem 1.5rem', animation: 'fadeIn 0.5s ease' }}>
@@ -57,7 +68,7 @@ const MobileSignView = ({ googleAppsScriptUrl }) => {
         <h2 style={{ fontSize: '1.8rem', color: 'var(--text-main)', marginBottom: '1rem' }}>서명 전송 완료!</h2>
         <p style={{ color: 'var(--text-muted)', lineHeight: '1.6' }}>
           서명이 성공적으로 전달되었습니다.<br />
-          이제 PC 화면을 확인해 면담을 계속 진행해 주세요.
+          이제 PC 화면을 확인해 제출을 완료해 주세요.
         </p>
       </div>
     )
@@ -68,7 +79,7 @@ const MobileSignView = ({ googleAppsScriptUrl }) => {
       <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
         <h2 style={{ color: '#0F766E', fontSize: '1.5rem' }}>네이처요양병원 모바일 서약</h2>
         <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-          대상자: <strong>{name}</strong> ({birth})
+          본인 서명을 입력하면 PC 화면으로 안전하게 전달됩니다.
         </p>
       </div>
 
@@ -77,7 +88,7 @@ const MobileSignView = ({ googleAppsScriptUrl }) => {
           [서약서 미리보기]
         </label>
         <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-          {Object.keys(docTemplates).map(key => (
+          {Object.keys(docTemplates).map((key) => (
             <div key={key} style={{ flex: 1, overflow: 'hidden', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
               <img
                 src={`https://drive.google.com/thumbnail?id=${docTemplates[key]}&sz=w300`}
@@ -92,12 +103,7 @@ const MobileSignView = ({ googleAppsScriptUrl }) => {
         </p>
       </div>
 
-      <SignaturePad
-        name={name}
-        birth={birth}
-        googleAppsScriptUrl={googleAppsScriptUrl}
-        onSignatureChange={setSignature}
-      />
+      <SignaturePad onSignatureChange={setSignature} />
 
       <button
         onClick={handleSubSignature}

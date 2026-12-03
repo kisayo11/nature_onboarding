@@ -75,4 +75,33 @@ const adminPdf = makeNode('ADMIN_PDF', [adminArchive])
 assert.equal(context.isFileInsideFolder(reviewPdf, 'REVIEW_ROOT', 4), true)
 assert.equal(context.isFileInsideFolder(adminPdf, 'REVIEW_ROOT', 4), false)
 
+// 6. SMS 링크 도메인 강제 · 휴대폰 검증 · 중복 발송 차단 검증
+assert.throws(() => context.validateSmsTargetLink('https://evil.example.com/phish'), /허용되지 않은/)
+assert.throws(() => context.validateSmsTargetLink('https://kisayo11.github.io/nature_onboarding/ bad'), /허용되지 않은/)
+assert.equal(
+  context.validateSmsTargetLink('https://kisayo11.github.io/nature_onboarding/?view=mobile-sign&token=abcd1234efgh5678'),
+  'https://kisayo11.github.io/nature_onboarding/?view=mobile-sign&token=abcd1234efgh5678'
+)
+assert.throws(() => context.validateKoreanMobilePhone('12345'), /올바른 휴대폰/)
+assert.equal(context.validateKoreanMobilePhone('010-1234-5678'), '01012345678')
+
+context.CacheService = {
+  getScriptCache: () => ({
+    get: (k) => fakeCacheStore[k] || null,
+    put: (k, v) => { fakeCacheStore[k] = String(v) },
+    putAll: (obj) => { Object.assign(fakeCacheStore, obj) },
+    getAll: (keys) => Object.fromEntries(keys.map((k) => [k, fakeCacheStore[k]])),
+    remove: (k) => { delete fakeCacheStore[k] }
+  })
+}
+assert.doesNotThrow(() => context.enforceSmsRateLimit('01012345678'))
+assert.throws(() => context.enforceSmsRateLimit('01012345678'), /1분 이내/)
+
+// 7. 모바일 서명 토큰 검증 및 청크 저장/복원 검증
+assert.throws(() => context.assertValidSignToken('short'), /유효한 모바일 서명 토큰/)
+assert.throws(() => context.storeTemporaryMobileSignature('valid_token_12345678', 'not-a-png'), /올바른 PNG/)
+const largeFakePng = 'data:image/png;base64,' + 'A'.repeat(100000)
+context.storeTemporaryMobileSignature('valid_token_12345678', largeFakePng)
+assert.equal(context.loadTemporaryMobileSignature('valid_token_12345678'), largeFakePng)
+
 console.log('All review automation logic checks passed.')
