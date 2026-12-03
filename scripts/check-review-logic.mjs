@@ -75,15 +75,25 @@ const adminPdf = makeNode('ADMIN_PDF', [adminArchive])
 assert.equal(context.isFileInsideFolder(reviewPdf, 'REVIEW_ROOT', 4), true)
 assert.equal(context.isFileInsideFolder(adminPdf, 'REVIEW_ROOT', 4), false)
 
-// 6. SMS 링크 도메인 강제 · 휴대폰 검증 · 중복 발송 차단 검증
-assert.throws(() => context.validateSmsTargetLink('https://evil.example.com/phish'), /허용되지 않은/)
-assert.throws(() => context.validateSmsTargetLink('https://kisayo11.github.io/nature_onboarding/ bad'), /허용되지 않은/)
-assert.equal(
-  context.validateSmsTargetLink('https://kisayo11.github.io/nature_onboarding/?view=mobile-sign&token=abcd1234efgh5678'),
-  'https://kisayo11.github.io/nature_onboarding/?view=mobile-sign&token=abcd1234efgh5678'
+// 6. 심사팀 개인 Slack DM 라우팅 검증 (공용 SLACK_WEBHOOK_URL로는 절대 전송하지 않음)
+const normalizeVm = (v) => JSON.parse(JSON.stringify(v))
+assert.deepEqual(
+  normalizeVm(context.resolveReviewSlackTargets({ SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/PUBLIC' })),
+  { mode: 'none', targets: [] }
 )
-assert.throws(() => context.validateKoreanMobilePhone('12345'), /올바른 휴대폰/)
-assert.equal(context.validateKoreanMobilePhone('010-1234-5678'), '01012345678')
+assert.deepEqual(
+  normalizeVm(context.resolveReviewSlackTargets({
+    REVIEW_SLACK_BOT_TOKEN: 'xoxb-test-token',
+    REVIEW_SLACK_USER_IDS: 'U01KIM, U02LEE'
+  })),
+  { mode: 'dm', botToken: 'xoxb-test-token', targets: ['U01KIM', 'U02LEE'] }
+)
+assert.deepEqual(
+  normalizeVm(context.resolveReviewSlackTargets({
+    REVIEW_SLACK_WEBHOOK_URLS: 'https://hooks.slack.com/services/T1/B1/X1, https://evil.example.com/x'
+  })),
+  { mode: 'webhook', targets: ['https://hooks.slack.com/services/T1/B1/X1'] }
+)
 
 context.CacheService = {
   getScriptCache: () => ({
@@ -94,8 +104,6 @@ context.CacheService = {
     remove: (k) => { delete fakeCacheStore[k] }
   })
 }
-assert.doesNotThrow(() => context.enforceSmsRateLimit('01012345678'))
-assert.throws(() => context.enforceSmsRateLimit('01012345678'), /1분 이내/)
 
 // 7. 모바일 서명 토큰 검증 및 청크 저장/복원 검증
 assert.throws(() => context.assertValidSignToken('short'), /유효한 모바일 서명 토큰/)

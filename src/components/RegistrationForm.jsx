@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { sendSmsLink, submitRegistration } from '../services/apiClient'
+import { submitRegistration } from '../services/apiClient'
 import PrivacyConsentDocument from './PrivacyConsentDocument'
 import SignaturePad from './SignaturePad'
 import SubmissionProgress from './SubmissionProgress'
@@ -54,7 +54,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   const [signToken] = useState(createSignToken)
   const [sigMethod, setSigMethod] = useState('pc')
   const [isPolling, setIsPolling] = useState(false)
-  const [smsSending, setSmsSending] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [accessWarning, setAccessWarning] = useState('')
@@ -146,7 +145,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   }
 
   useEffect(() => {
-    if (currentStep !== 3 || !['mobile', 'sms'].includes(sigMethod) || !allConsented || !googleAppsScriptUrl) {
+    if (currentStep !== 3 || sigMethod !== 'mobile' || !allConsented || !googleAppsScriptUrl) {
       setIsPolling(false)
       return undefined
     }
@@ -168,23 +167,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
 
     return () => clearInterval(interval)
   }, [currentStep, sigMethod, allConsented, signToken, googleAppsScriptUrl])
-
-  const handleSendSmsLink = async () => {
-    if (!formData.name || !formData.phone || birthKey.length !== 6) {
-      alert('성명, 주민번호, 전화번호를 먼저 정확히 입력해 주세요.')
-      return
-    }
-    setSmsSending(true)
-    try {
-      await sendSmsLink({ action: 'sendSmsLink', name: formData.name, phone: formData.phone, type: 'onboarding', link: mobileSignUrl })
-      alert('전자서명 요청 문자가 발송되었습니다.')
-    } catch (error) {
-      console.error(error)
-      alert(`문자를 발송하지 못했습니다. ${error.message}`)
-    } finally {
-      setSmsSending(false)
-    }
-  }
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -575,9 +557,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                       <button type="button" onClick={() => { setSigMethod('mobile'); setSignature('') }} className={`mode-tab ${sigMethod === 'mobile' ? 'active' : ''}`}>
                         <i className="ph ph-qr-code"></i> 휴대폰 QR
                       </button>
-                      <button type="button" onClick={() => { setSigMethod('sms'); setSignature('') }} className={`mode-tab ${sigMethod === 'sms' ? 'active' : ''}`}>
-                        <i className="ph ph-paper-plane-tilt"></i> 문자로 전송
-                      </button>
                     </div>
 
                     {sigMethod === 'pc' && (
@@ -591,19 +570,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                         <img className="signature-qr" src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(mobileSignUrl)}`} alt="모바일 서명 QR 코드" />
                         <p className={signature ? 'signature-ready' : 'signature-waiting'}>
                           {signature ? '모바일 서명이 확인되었습니다.' : isPolling ? '모바일 서명을 기다리고 있습니다...' : '성명과 주민번호를 먼저 입력해 주세요.'}
-                        </p>
-                      </div>
-                    )}
-
-                    {sigMethod === 'sms' && (
-                      <div className="remote-sign-panel">
-                        <h4><i className="ph-fill ph-paper-plane-tilt"></i> 문자로 서명 링크 보내기</h4>
-                        <p>{formData.phone || '입력한 전화번호'}로 전자서명 링크를 전송합니다.</p>
-                        <button type="button" className="btn-primary sms-sign-button" onClick={handleSendSmsLink} disabled={smsSending}>
-                          {smsSending ? '발송 중...' : '서명 요청 문자 발송'}
-                        </button>
-                        <p className={signature ? 'signature-ready' : 'signature-waiting'}>
-                          {signature ? '모바일 서명이 확인되었습니다.' : isPolling ? '서명 완료를 기다리고 있습니다...' : ''}
                         </p>
                       </div>
                     )}

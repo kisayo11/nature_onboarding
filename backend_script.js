@@ -52,11 +52,8 @@ const PRIVACY_REISSUE_VERSION = "privacy-date-style-v3";
 const REISSUE_BATCH_SIZE = 20;
 const ACCESS_LEGACY_SCAN_CACHE_MS = 6 * 60 * 60 * 1000;
 const PRIVACY_SIGNATURE_URL = "https://kisayo11.github.io/nature_onboarding/?view=access-signature";
-const ALLOWED_WEB_ORIGIN_PREFIX = "https://kisayo11.github.io/nature_onboarding/";
 const MOBILE_SIG_TTL_SECONDS = 600;
 const MOBILE_SIG_CHUNK_SIZE = 85000;
-const SMS_COOLDOWN_SECONDS = 60;
-const SMS_HOURLY_LIMIT = 30;
 const ACCESS_RULE_START_COLUMN = 17; // Q열
 const ACCESS_RULE_HEADERS = ["권한기준", "대상", "작성", "수정", "열람", "출력", "출력조건"];
 const ACCESS_RULE_SHEET_HEADERS = [
@@ -114,21 +111,26 @@ function initializeAllSheets() {
 
   let configSheet = ss.getSheetByName(CONFIG_SHEET);
   if (!configSheet) configSheet = ss.insertSheet(CONFIG_SHEET);
+  const removedSolapiKeys = [
+    "SOLAPI_API_KEY", "SOLAPI_API_SECRET", "SENDER_NUMBER",
+    "ENABLE_COMPLETION_SMS", "ON_SMS_TEMPLATE", "OFF_SMS_TEMPLATE"
+  ];
   if (configSheet.getLastRow() === 0) {
     const rows = [
       ["설정 항목", "설정 값", "설명"],
-      ["SOLAPI_API_KEY", "", "솔라피 API Key"],
-      ["SOLAPI_API_SECRET", "", "솔라피 API Secret"],
-      ["SENDER_NUMBER", "", "솔라피 등록 발신번호"],
-      ["SLACK_WEBHOOK_URL", "", "Slack Incoming Webhook URL"],
-      ["ENABLE_COMPLETION_SMS", "FALSE", "제출 완료 SMS 사용 여부(TRUE/FALSE)"],
-      ["ON_SMS_TEMPLATE", "[네이처요양병원] {이름}님, 입사 서류 작성이 완료되었습니다. {링크}", "입사 완료 문자"],
-      ["OFF_SMS_TEMPLATE", "[네이처요양병원] {이름}님, 퇴사 서류 작성이 완료되었습니다. {링크}", "퇴사 완료 문자"],
-      ["REVIEW_PIN", "", "심사팀 서류발급 웹/시트 접속 PIN (필수 설정)"]
+      ["SLACK_WEBHOOK_URL", "", "입·퇴사 공용 Slack Incoming Webhook URL"],
+      ["REVIEW_PIN", "", "심사팀 서류발급 웹/시트 접속 PIN (필수 설정)"],
+      ["REVIEW_SLACK_BOT_TOKEN", "", "심사팀 개인 DM용 Slack Bot Token (xoxb-..., chat:write 권한)"],
+      ["REVIEW_SLACK_USER_IDS", "", "심사팀 개인 DM 수신 Slack 멤버 ID (쉼표 구분, 예: U01AAA,U02BBB)"],
+      ["REVIEW_SLACK_WEBHOOK_URLS", "", "(선택) Bot Token 대신 사용할 심사팀 개인/2인 DM Webhook URL (쉼표 구분)"]
     ];
     configSheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
   } else {
+    removeConfigKeys(configSheet, removedSolapiKeys);
     ensureConfigKey(configSheet, "REVIEW_PIN", "", "심사팀 서류발급 웹/시트 접속 PIN (필수 설정)");
+    ensureConfigKey(configSheet, "REVIEW_SLACK_BOT_TOKEN", "", "심사팀 개인 DM용 Slack Bot Token (xoxb-..., chat:write 권한)");
+    ensureConfigKey(configSheet, "REVIEW_SLACK_USER_IDS", "", "심사팀 개인 DM 수신 Slack 멤버 ID (쉼표 구분, 예: U01AAA,U02BBB)");
+    ensureConfigKey(configSheet, "REVIEW_SLACK_WEBHOOK_URLS", "", "(선택) Bot Token 대신 사용할 심사팀 개인/2인 DM Webhook URL (쉼표 구분)");
   }
   configSheet.setFrozenRows(1);
 }
@@ -609,7 +611,6 @@ function doPost(e) {
     if (data.action === "lookupAccessEmployee") return lookupAccessEmployeeResponse(data);
     if (data.action === "saveAccessSignature") return saveAccessSignature(data);
     if (data.action === "saveSignatureOnly") return saveSignatureOnly(data);
-    if (data.action === "sendSmsLink") return sendSmsLink(data);
     if (data.action === "registerEmployee") return registerEmployee(data);
     if (data.action === "reviewBootstrap") return reviewBootstrapResponse(data);
     if (data.action === "reviewSubmit") return reviewSubmitResponse(data);
@@ -1312,57 +1313,10 @@ function loadTemporaryMobileSignature(token) {
   return joined;
 }
 
-function validateSmsTargetLink(link) {
-  const clean = String(link || "").trim();
-  if (!clean || /\s/.test(clean) || clean.indexOf(ALLOWED_WEB_ORIGIN_PREFIX) !== 0) {
-    throw new Error("허용되지 않은 서명 링크 주소입니다.");
-  }
-  return clean;
-}
-
-function validateKoreanMobilePhone(phone) {
-  const digits = String(phone || "").replace(/[^0-9]/g, "");
-  if (!/^01[016789]\d{7,8}$/.test(digits)) {
-    throw new Error("올바른 휴대폰 번호 형식이 아닙니다.");
-  }
-  return digits;
-}
-
-function enforceSmsRateLimit(phoneDigits) {
-  const cache = typeof CacheService !== "undefined" ? CacheService.getScriptCache() : null;
-  if (!cache) return;
-  if (cache.get("SMS_CD_" + phoneDigits)) {
-    throw new Error("동일 번호로 1분 이내에 중복 발송할 수 없습니다. 잠시 후 다시 시도해 주세요.");
-  }
-  const hourly = Number(cache.get("SMS_HOURLY_COUNT") || 0);
-  if (hourly >= SMS_HOURLY_LIMIT) {
-    throw new Error("시간당 문자 발송 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.");
-  }
-  cache.put("SMS_CD_" + phoneDigits, "1", SMS_COOLDOWN_SECONDS);
-  cache.put("SMS_HOURLY_COUNT", String(hourly + 1), 3600);
-}
-
 function saveSignatureOnly(data) {
   const token = assertValidSignToken(data.token);
   requireFields(data, ["signature"]);
   storeTemporaryMobileSignature(token, data.signature);
-  return jsonResponse({ result: "success" });
-}
-
-function sendSmsLink(data) {
-  requireFields(data, ["name", "phone", "link", "type"]);
-  const cleanName = String(data.name).replace(/[\r\n]+/g, " ").trim().slice(0, 30);
-  const phoneDigits = validateKoreanMobilePhone(data.phone);
-  const safeLink = validateSmsTargetLink(data.link);
-  enforceSmsRateLimit(phoneDigits);
-
-  const config = loadConfig();
-  requireConfig(config, ["SOLAPI_API_KEY", "SOLAPI_API_SECRET", "SENDER_NUMBER"]);
-  const label = data.type === "onboarding" ? "입사" : "퇴사";
-  const message = `[네이처요양병원] ${cleanName}님, 아래 링크에서 ${label} 서류 작성을 완료해 주세요:\n${safeLink}`;
-  withRetry(function () {
-    sendSolapiSms(config.SOLAPI_API_KEY, config.SOLAPI_API_SECRET, config.SENDER_NUMBER, phoneDigits, message);
-  }, 3);
   return jsonResponse({ result: "success" });
 }
 
@@ -1581,19 +1535,6 @@ function upsertSubmission(data, isOffboarding, signatureUrl, docUrl1, docUrl2, t
 function sendCompletionNotifications(data, isOffboarding, documents, timestamp) {
   const config = loadConfig();
   const errors = [];
-  const phone = data.phone || findPhoneByNameAndBirth(data.name, data.birth);
-  const template = config[isOffboarding ? "OFF_SMS_TEMPLATE" : "ON_SMS_TEMPLATE"] || "";
-
-  if (config.ENABLE_COMPLETION_SMS === "TRUE" && template && phone && config.SOLAPI_API_KEY && config.SOLAPI_API_SECRET && config.SENDER_NUMBER) {
-    const message = template.replace(/\{이름\}/g, data.name).replace(/\{링크\}/g, documents[0].url);
-    try {
-      withRetry(function () {
-        sendSolapiSms(config.SOLAPI_API_KEY, config.SOLAPI_API_SECRET, config.SENDER_NUMBER, phone, message);
-      }, 3);
-    } catch (error) {
-      errors.push("SMS: " + error.message);
-    }
-  }
 
   if (config.SLACK_WEBHOOK_URL) {
     const typeLabel = isOffboarding ? "퇴사자 서류 제출" : "신규 입사자 서류 제출";
@@ -1607,20 +1548,6 @@ function sendCompletionNotifications(data, isOffboarding, documents, timestamp) 
   return errors;
 }
 
-function sendSolapiSms(apiKey, apiSecret, sender, receiver, text) {
-  const date = new Date().toISOString();
-  const salt = Utilities.getUuid().replace(/-/g, "");
-  const signature = byteToHex(Utilities.computeHmacSignature(Utilities.MacAlgorithm.HMAC_SHA_256, date + salt, apiSecret));
-  const response = UrlFetchApp.fetch("https://api.solapi.com/messages/v4/send", {
-    method: "post",
-    contentType: "application/json",
-    headers: { Authorization: `HMAC-SHA256 apiKey=${apiKey}, date=${date}, salt=${salt}, signature=${signature}` },
-    payload: JSON.stringify({ message: { to: String(receiver).replace(/[^0-9]/g, ""), from: sender, text: text } }),
-    muteHttpExceptions: true
-  });
-  assertHttpSuccess(response, "Solapi");
-}
-
 function sendSlackNotification(webhookUrl, message) {
   const response = UrlFetchApp.fetch(webhookUrl, {
     method: "post",
@@ -1629,6 +1556,19 @@ function sendSlackNotification(webhookUrl, message) {
     muteHttpExceptions: true
   });
   assertHttpSuccess(response, "Slack");
+}
+
+function sendSlackDirectMessage(botToken, channelId, message) {
+  const response = UrlFetchApp.fetch("https://slack.com/api/chat.postMessage", {
+    method: "post",
+    contentType: "application/json; charset=utf-8",
+    headers: { Authorization: "Bearer " + botToken },
+    payload: JSON.stringify({ channel: channelId, text: message }),
+    muteHttpExceptions: true
+  });
+  assertHttpSuccess(response, "Slack DM");
+  const body = JSON.parse(response.getContentText() || "{}");
+  if (!body.ok) throw new Error("Slack DM 오류(" + channelId + "): " + (body.error || "unknown"));
 }
 
 function refreshAccessSignatureStatuses() {
@@ -2790,11 +2730,6 @@ function requireFields(data, fields) {
   if (missing.length) throw new Error("필수 항목이 없습니다: " + missing.join(", "));
 }
 
-function requireConfig(config, fields) {
-  const missing = fields.filter(function (field) { return !config[field]; });
-  if (missing.length) throw new Error("설정 시트에 필요한 값이 없습니다: " + missing.join(", "));
-}
-
 function jsonResponse(value) {
   return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -2834,13 +2769,6 @@ function formatInputDate(value) {
   if (!value) return "";
   const parts = String(value).split("-");
   return parts.length === 3 ? `${parts[0]}. ${parts[1]}. ${parts[2]}.` : String(value);
-}
-
-function byteToHex(bytes) {
-  return bytes.map(function (value) {
-    const byte = value < 0 ? value + 256 : value;
-    return ("0" + byte.toString(16)).slice(-2);
-  }).join("");
 }
 
 function getJoinDate(name, phone, birth) {
@@ -2923,6 +2851,16 @@ function ensureConfigKey(sheet, key, defaultValue, description) {
     if (String(rows[i][0] || "").trim() === key) return;
   }
   sheet.appendRow([key, defaultValue, description || ""]);
+}
+
+function removeConfigKeys(sheet, keys) {
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const rows = sheet.getDataRange().getDisplayValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (keys.indexOf(String(rows[i][0] || "").trim()) !== -1) {
+      sheet.deleteRow(i + 1);
+    }
+  }
 }
 
 function assertReviewPin(pin) {
@@ -3743,9 +3681,30 @@ function findReviewSheetEmployee(name, dept) {
   return { matches: matches, nameMatches: nameMatches };
 }
 
+function parseSlackList(rawValue) {
+  return String(rawValue || "").split(/[,;\r\n\s]+/).map(function (v) { return v.trim(); }).filter(Boolean);
+}
+
+function resolveReviewSlackTargets(config) {
+  const botToken = String(config.REVIEW_SLACK_BOT_TOKEN || "").trim();
+  const userIds = parseSlackList(config.REVIEW_SLACK_USER_IDS);
+  if (botToken && userIds.length) {
+    return { mode: "dm", botToken: botToken, targets: userIds };
+  }
+  const webhooks = parseSlackList(config.REVIEW_SLACK_WEBHOOK_URLS).filter(function (url) {
+    return url.indexOf("https://hooks.slack.com/") === 0;
+  });
+  if (webhooks.length) {
+    return { mode: "webhook", targets: webhooks };
+  }
+  return { mode: "none", targets: [] };
+}
+
 function notifyReviewIssuanceSlack(workspace, actorLabel, issuedLabels, missingNames) {
-  const webhookUrl = loadConfig().SLACK_WEBHOOK_URL;
-  if (!webhookUrl) return;
+  // 공용 SLACK_WEBHOOK_URL로는 보내지 않고, 심사팀 전용 개인 DM(김상용·이수란)으로만 발송한다.
+  const route = resolveReviewSlackTargets(loadConfig());
+  if (route.mode === "none") return;
+
   const lines = [
     `📢 *[심사팀 서류 발급 완료]* (${actorLabel})`,
     `• 발급 완료 (${issuedLabels.length}건): ${issuedLabels.join(", ")}`
@@ -3755,11 +3714,18 @@ function notifyReviewIssuanceSlack(workspace, actorLabel, issuedLabels, missingN
   }
   lines.push(`• 발급대장: ${workspace.spreadsheet.getUrl()}`);
   lines.push(`• 월별폴더: ${workspace.folder.getUrl()}`);
-  try {
-    withRetry(function () { sendSlackNotification(webhookUrl, lines.join("\n")); }, 3);
-  } catch (error) {
-    Logger.log("심사팀 발급 Slack 알림 실패: " + error);
-  }
+  const message = lines.join("\n");
+
+  route.targets.forEach(function (target) {
+    try {
+      withRetry(function () {
+        if (route.mode === "dm") sendSlackDirectMessage(route.botToken, target, message);
+        else sendSlackNotification(target, message);
+      }, 3);
+    } catch (error) {
+      Logger.log("심사팀 발급 개인 Slack 알림 실패(" + target + "): " + error);
+    }
+  });
 }
 
 function normalizeReviewType(value) {

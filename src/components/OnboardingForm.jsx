@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import SignaturePad from './SignaturePad'
 import SubmissionProgress from './SubmissionProgress'
-import { sendSmsLink, submitDocument } from '../services/apiClient'
+import { submitDocument } from '../services/apiClient'
 
 const OnboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
   const params = new URLSearchParams(window.location.search)
@@ -13,9 +13,8 @@ const OnboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
     empPhone: params.get('phone') || ''
   })
   const [signature, setSignature] = useState('')
-  const [sigMethod, setSigMethod] = useState('pc') // 'pc', 'mobile', 'sms'
+  const [sigMethod, setSigMethod] = useState('pc') // 'pc', 'mobile'
   const [isPolling, setIsPolling] = useState(false)
-  const [smsSending, setSmsSending] = useState(false)
 
   const [viewedDocs, setViewedDocs] = useState({ training: false, privacy: false })
   const [activeDoc, setActiveDoc] = useState('')
@@ -53,37 +52,6 @@ const OnboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
       if (interval) clearInterval(interval)
     }
   }, [sigMethod, isConfirmed, formData.empName, formData.empBirth, googleAppsScriptUrl])
-
-  const handleSendSmsLink = async () => {
-    const { empJob, empDept, empName, empBirth, empPhone } = formData
-    if (!empName || !empPhone) {
-      alert('이름과 연락처를 작성해 주세요!')
-      return
-    }
-    setSmsSending(true)
-    
-    const selfServiceUrl = `${window.location.origin}${window.location.pathname}?view=self-service&type=onboarding&name=${encodeURIComponent(empName)}&dept=${encodeURIComponent(empDept)}&job=${encodeURIComponent(empJob)}&phone=${encodeURIComponent(empPhone)}`
-    
-    try {
-      const result = await sendSmsLink({
-          action: 'sendSmsLink',
-          name: empName,
-          phone: empPhone,
-          type: 'onboarding',
-          link: selfServiceUrl
-      })
-      if (result.result === 'success') {
-        alert('📋 입사 서류 작성을 위한 비대면 링크가 문자(SMS)로 발송되었습니다.')
-      } else {
-        alert('❌ 문자 발송 실패: ' + result.message)
-      }
-    } catch (e) {
-      console.error(e)
-      alert('❌ 문자 발송 중 네트워크 오류가 발생했습니다.')
-    } finally {
-      setSmsSending(false)
-    }
-  }
 
   const handleInputChange = (e) => {
     const { id, value } = e.target
@@ -276,14 +244,6 @@ const OnboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                     >
                       <i className="ph ph-qr-code" style={{ marginRight: '0.25rem' }}></i> 대면 모바일 QR
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => { setSigMethod('sms'); setSignature(''); }}
-                      className={`mode-tab ${sigMethod === 'sms' ? 'active' : ''}`}
-                      style={{ flex: 1, padding: '0.5rem 0', fontSize: '0.85rem', textAlign: 'center', justifyContent: 'center' }}
-                    >
-                      <i className="ph ph-paper-plane-tilt" style={{ marginRight: '0.25rem' }}></i> 비대면 문자 전송
-                    </button>
                   </div>
                 )}
 
@@ -335,41 +295,18 @@ const OnboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                   </div>
                 )}
 
-                {!selfService && sigMethod === 'sms' && (
-                  <div style={{ textAlign: 'center', padding: '1.5rem', border: '1px solid #cbd5e1', borderRadius: '12px', backgroundColor: '#f8fafc', marginBottom: '1rem' }}>
-                    <h4 style={{ marginBottom: '1rem', color: '#0F766E', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                      <i className="ph-fill ph-paper-plane-tilt"></i> 비대면 모바일 서명 전송
-                    </h4>
-                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.5rem' }}>
-                      입사자의 연락처({formData.empPhone})로 서약 서류 작성 링크를 발송합니다.<br />
-                      발송 후 입사자가 직접 모바일로 작성을 제출하면 즉시 자동 아카이빙 처리됩니다.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleSendSmsLink}
-                      disabled={smsSending}
-                      className="btn-primary"
-                      style={{ background: 'linear-gradient(135deg, #0F766E, #14B8A6)', width: 'auto', padding: '0.5rem 1.5rem', margin: '0 auto' }}
-                    >
-                      {smsSending ? '발송 중...' : '서명 요청 문자 발송 📤'}
-                    </button>
-                  </div>
-                )}
-                
-                {(selfService || sigMethod !== 'sms') && (
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || !signature}
-                    className="btn-primary"
-                    style={{
-                      marginTop: '1.5rem',
-                      background: 'linear-gradient(135deg, #0F766E, #14B8A6)',
-                      opacity: (isSubmitting || !signature) ? 0.7 : 1
-                    }}
-                  >
-                    <i className={isSubmitting ? 'ph-bold ph-circle-notch' : 'ph-bold ph-paper-plane-tilt'}></i> {isSubmitting ? '제출 처리 중...' : '서명 제출 완료'}
-                  </button>
-                )}
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !signature}
+                  className="btn-primary"
+                  style={{
+                    marginTop: '1.5rem',
+                    background: 'linear-gradient(135deg, #0F766E, #14B8A6)',
+                    opacity: (isSubmitting || !signature) ? 0.7 : 1
+                  }}
+                >
+                  <i className={isSubmitting ? 'ph-bold ph-circle-notch' : 'ph-bold ph-paper-plane-tilt'}></i> {isSubmitting ? '제출 처리 중...' : '서명 제출 완료'}
+                </button>
               </div>
             )}
           </form>
