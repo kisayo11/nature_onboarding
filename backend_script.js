@@ -805,7 +805,7 @@ function findSignatureRegistrationEmployee(name, dept, birthKey) {
   const reviewLookup = findReviewSheetEmployee(name, dept);
   const departmentMatches = accessLookup.matches.concat(privacyLookup.matches, reviewLookup.matches);
   const distinctBirths = uniqueValues(departmentMatches.map(function (r) { return r.birthKey; }).filter(Boolean));
-  const isSameDeptHomonym = distinctBirths.length > 1;
+  const isSameDeptHomonym = distinctBirths.length > 1 || hasRecordedAccessSignatureForOtherBirth(name, dept, birthKey);
   const exactMatches = departmentMatches.filter(function (record) {
     return record.birthKey && record.birthKey === birthKey;
   });
@@ -854,6 +854,19 @@ function hasRecordedAccessSignature(name, dept, birthKey) {
     return normalizePersonName(row[1]) === normalizePersonName(name) &&
       normalizeDepartment(row[2]) === normalizeDepartment(dept) &&
       privacyBirthKey(row[3]) === birthKey &&
+      !!extractDriveFileId(row[4]);
+  });
+}
+
+function hasRecordedAccessSignatureForOtherBirth(name, dept, birthKey) {
+  const sheet = getSpreadsheet().getSheetByName(ACCESS_SIGNATURE_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return false;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getDisplayValues();
+  return rows.some(function (row) {
+    const rowBirth = privacyBirthKey(row[3]);
+    return normalizePersonName(row[1]) === normalizePersonName(name) &&
+      normalizeDepartment(row[2]) === normalizeDepartment(dept) &&
+      !!rowBirth && rowBirth !== birthKey &&
       !!extractDriveFileId(row[4]);
   });
 }
@@ -1255,7 +1268,7 @@ function normalizeDepartment(value) {
   if (/감염관리/.test(text)) return "감염관리실";
   if (/헤모필리아/.test(text)) return "헤모필리아센터";
   if (/상담실/.test(text)) return "상담실";
-  if (/환자안전전담/.test(text)) return "환자안전전담";
+  if (/환자안전전담|qps/i.test(text)) return "환자안전전담";
   if (/간호부|간호과|병동|외래|수간호|\b[356]w\b/i.test(text)) return "간호부";
   if (/물리치료센터|작업치료센터|재활.*센터|재활치료/.test(text)) return "재활치료센터";
   if (/영양/.test(text)) return "영양팀";

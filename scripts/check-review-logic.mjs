@@ -197,6 +197,8 @@ assert.equal(context.normalizeDepartment('원무과'), '원무과')
 assert.equal(context.canonicalAccessDepartment('원무 행정'), '원무과')
 assert.equal(context.canonicalAccessDepartment('시설팀'), '시설 미화팀')
 assert.equal(context.canonicalAccessDepartment('심사/청구'), '심사팀')
+assert.equal(context.normalizeDepartment('QPS'), '환자안전전담')
+assert.equal(context.canonicalAccessDepartment('QPS실'), '환자안전전담')
 
 // 12. 읽기 전용 doGet 캐시 헬퍼 검증
 let loaderCalls = 0
