@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import SignaturePad from './SignaturePad'
 import { saveSignature } from '../services/apiClient'
+import { DOC_TEMPLATES } from '../config/constants'
 
 const MobileSignView = () => {
   const params = new URLSearchParams(window.location.search)
@@ -8,34 +9,36 @@ const MobileSignView = () => {
   const type = params.get('type') || 'onboarding'
 
   const [signature, setSignature] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isDone, setIsDone] = useState(false)
 
   const docTemplates = type === 'register'
     ? [
-        { key: 'consent', label: '개인정보 동의서', id: '1t9FK54inmCx6RLAMxnvvwOVEG8O9MB6DZkSS-KVRNOI' },
-        { key: 'training', label: '안전보건교육', id: '1uQvHrouIG94qp-txtvDrwu1n1F_cu_52QaYg7b9emVU' },
-        { key: 'privacy', label: '개인정보서약서', id: '13b98fzAIaf1UtNVmlqqBFyLWQPMDmlnheIKp4jDBoUk' }
+        { key: 'consent', label: '개인정보 동의서', id: DOC_TEMPLATES.consent },
+        { key: 'training', label: '안전보건교육', id: DOC_TEMPLATES.training },
+        { key: 'privacy', label: '개인정보서약서', id: DOC_TEMPLATES.privacy }
       ]
     : type === 'onboarding'
       ? [
-          { key: 'training', label: '안전보건교육', id: '1uQvHrouIG94qp-txtvDrwu1n1F_cu_52QaYg7b9emVU' },
-          { key: 'privacy', label: '개인정보서약서', id: '13b98fzAIaf1UtNVmlqqBFyLWQPMDmlnheIKp4jDBoUk' }
+          { key: 'training', label: '안전보건교육', id: DOC_TEMPLATES.training },
+          { key: 'privacy', label: '개인정보서약서', id: DOC_TEMPLATES.privacy }
         ]
       : [
-          { key: 'resignation', label: '사직원', id: '1RZL9NZKAOHarK2mlo0BI9dqljcN7jasJVZ-gtNUzSDk' },
-          { key: 'securityOff', label: '보안서약서', id: '1HHaNxruT-k21ftyt1IAJzf6sq0q0n6yaODCX19stLjs' }
+          { key: 'resignation', label: '사직원', id: DOC_TEMPLATES.resignation },
+          { key: 'securityOff', label: '보안서약서', id: DOC_TEMPLATES.securityOff }
         ]
 
   const handleSubSignature = async () => {
     if (!token) {
-      alert('유효한 서명 세션이 아닙니다. PC 화면의 QR 코드를 다시 스캔해 주세요.')
+      setErrorMsg('유효한 서명 세션이 아닙니다. PC 화면의 QR 코드를 다시 스캔해 주세요.')
       return
     }
     if (!signature) {
-      alert('서명을 해주세요!')
+      setErrorMsg('위 서명 영역에 먼저 서명을 입력해 주세요.')
       return
     }
+    setErrorMsg('')
     setIsSubmitting(true)
     try {
       const result = await saveSignature({
@@ -46,11 +49,11 @@ const MobileSignView = () => {
       if (result.result === 'success') {
         setIsDone(true)
       } else {
-        alert('❌ 서명 저장 오류: ' + result.message)
+        setErrorMsg(`서명 저장 오류: ${result.message}`)
       }
     } catch (e) {
       console.error(e)
-      alert('❌ 서버 통신 중 오류가 발생했습니다.')
+      setErrorMsg(`서버 통신 중 오류가 발생했습니다. (${e.message || '네트워크 확인'})`)
     } finally {
       setIsSubmitting(false)
     }
@@ -108,18 +111,24 @@ const MobileSignView = () => {
         </p>
       </div>
 
-      <SignaturePad onSignatureChange={setSignature} />
+      <SignaturePad onSignatureChange={(sig) => { setSignature(sig); if (sig) setErrorMsg('') }} />
+
+      {errorMsg && (
+        <p className="form-submit-error" role="alert">
+          <i className="ph-bold ph-warning-circle" aria-hidden="true"></i> {errorMsg}
+        </p>
+      )}
 
       <button
         type="button"
         onClick={handleSubSignature}
-        disabled={isSubmitting || !signature}
+        disabled={isSubmitting}
         className="btn-primary"
         style={{
           marginTop: '1.5rem',
           width: '100%',
           background: 'linear-gradient(135deg, #0F766E, #14B8A6)',
-          opacity: (isSubmitting || !signature) ? 0.7 : 1
+          opacity: isSubmitting ? 0.7 : 1
         }}
       >
         <i className="ph-bold ph-paper-plane-tilt" aria-hidden="true"></i> {isSubmitting ? '서명 전송 중...' : '서명 전송하기'}

@@ -63,6 +63,7 @@ const ReviewPortal = () => {
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
+  const [errorNotice, setErrorNotice] = useState('')
   const [copiedRow, setCopiedRow] = useState(null)
 
   const [sheetUrl, setSheetUrl] = useState('')
@@ -259,13 +260,14 @@ const ReviewPortal = () => {
 
   const validateDraft = () => {
     if (!draft.name.trim() || !draft.dept.trim() || !draft.effectiveDate) {
-      alert('이름, 부서, 기준일을 모두 입력해 주세요.')
+      setErrorNotice('이름, 부서, 기준일을 모두 입력해 주세요.')
       return false
     }
     if (isHomonymName && !/^\d{6}$/.test(draft.birth)) {
-      alert('동명이인이 존재합니다. 서명 겹침 방지를 위해 목록에서 생년월일이 표시된 대상자를 선택하거나 생년월일 6자리를 입력해 주세요.')
+      setErrorNotice('동명이인이 존재합니다. 서명 겹침 방지를 위해 목록에서 생년월일이 표시된 대상자를 선택하거나 생년월일 6자리를 입력해 주세요.')
       return false
     }
+    setErrorNotice('')
     return true
   }
 
@@ -300,11 +302,12 @@ const ReviewPortal = () => {
       itemsToSend.push({ ...draft, name: draft.name.trim(), dept: draft.dept.trim(), job: draft.job.trim() })
     }
     if (!itemsToSend.length) {
-      alert('이름, 부서, 기준일을 입력해 주세요.')
+      setErrorNotice('이름, 부서, 기준일을 입력해 주세요.')
       return
     }
     setBusy(true)
     setStatusNotice('')
+    setErrorNotice('')
     try {
       const data = await submitReviewItems(pin, itemsToSend)
       setRows(data.rows || [])
@@ -313,7 +316,7 @@ const ReviewPortal = () => {
       setDraft((prev) => ({ ...EMPTY_DRAFT, type: prev.type }))
       setStatusNotice(formatSummaryMessage(data.summary, data.remaining))
     } catch (error) {
-      alert(error.message || '서류 발급 중 오류가 발생했습니다.')
+      setErrorNotice(error.message || '서류 발급 중 오류가 발생했습니다.')
     } finally {
       setBusy(false)
     }
@@ -322,13 +325,14 @@ const ReviewPortal = () => {
   const handleRetryPending = async () => {
     setBusy(true)
     setStatusNotice('')
+    setErrorNotice('')
     try {
       const data = await retryPendingReviewItems(pin)
       setRows(data.rows || [])
       setTotalRows(Number(data.totalRows || (data.rows || []).length))
       setStatusNotice(formatSummaryMessage(data.summary, data.remaining))
     } catch (error) {
-      alert(error.message || '미완료 건 처리 중 오류가 발생했습니다.')
+      setErrorNotice(error.message || '미완료 건 처리 중 오류가 발생했습니다.')
     } finally {
       setBusy(false)
     }
@@ -340,20 +344,21 @@ const ReviewPortal = () => {
       setCopiedRow(rowNumber)
       setTimeout(() => setCopiedRow(null), 1800)
     } catch {
-      prompt('아래 서명 등록 링크를 복사해 주세요:', url)
+      setStatusNotice(`클립보드 자동 복사가 차단되었습니다. 아래 링크를 복사해 주세요: ${url}`)
     }
   }
 
   const handleSyncPdf = async (row) => {
     setBusy(true)
     setStatusNotice('')
+    setErrorNotice('')
     try {
       const data = await syncReviewRowPdf(pin, row)
       setRows(data.rows || [])
       setTotalRows(Number(data.totalRows || (data.rows || []).length))
       setStatusNotice(`${row.name}(${row.type}) PDF ${data.syncedCount || 0}건이 수정된 원본 기준으로 갱신되었습니다.`)
     } catch (error) {
-      alert(error.message || 'PDF 갱신 중 오류가 발생했습니다.')
+      setErrorNotice(error.message || 'PDF 갱신 중 오류가 발생했습니다.')
     } finally {
       setBusy(false)
     }
@@ -368,6 +373,7 @@ const ReviewPortal = () => {
     if (!ok) return
     setBusy(true)
     setStatusNotice('')
+    setErrorNotice('')
     try {
       const data = await deleteReviewRow(pin, row)
       setRows(data.rows || [])
@@ -375,7 +381,7 @@ const ReviewPortal = () => {
       const ledgerHint = row.status === '발급완료' ? ' · ※ 접근권한 관리대장 행은 유지되므로 오발급 시 대장에서 별도 확인해 주세요.' : ''
       setStatusNotice(`${row.name}(${row.type}) 삭제 완료 (파일 ${data.trashedCount || 0}개 휴지통 이동)${ledgerHint}`)
     } catch (error) {
-      alert(error.message || '삭제 중 오류가 발생했습니다.')
+      setErrorNotice(error.message || '삭제 중 오류가 발생했습니다.')
     } finally {
       setBusy(false)
     }
@@ -587,6 +593,12 @@ const ReviewPortal = () => {
                 ))}
               </ul>
             </div>
+          )}
+
+          {errorNotice && (
+            <p className="form-submit-error" role="alert">
+              <i className="ph-bold ph-warning-circle" aria-hidden="true" /> {errorNotice}
+            </p>
           )}
 
           {statusNotice && (

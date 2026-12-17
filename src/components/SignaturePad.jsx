@@ -2,11 +2,16 @@ import React, { useRef, useEffect } from 'react'
 
 const SignaturePad = ({ onSignatureChange }) => {
   const canvasRef = useRef(null)
+  const onSignatureChangeRef = useRef(onSignatureChange)
   const drawingRef = useRef(false)
   const hasStrokeRef = useRef(false)
   const lastWidthPxRef = useRef(0)
   const lastPointRef = useRef(null)
   const lastWidthRef = useRef(4.5)
+
+  useEffect(() => {
+    onSignatureChangeRef.current = onSignatureChange
+  }, [onSignatureChange])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -39,7 +44,7 @@ const SignaturePad = ({ onSignatureChange }) => {
         const img = new Image()
         img.onload = () => {
           ctx.drawImage(img, 0, 0, cssWidth, 200)
-          onSignatureChange(canvas.toDataURL('image/png'))
+          onSignatureChangeRef.current?.(canvas.toDataURL('image/png'))
         }
         img.src = previousSnapshot
       }
@@ -48,7 +53,7 @@ const SignaturePad = ({ onSignatureChange }) => {
     resizeCanvas()
     window.addEventListener('resize', resizeCanvas)
     return () => window.removeEventListener('resize', resizeCanvas)
-  }, [onSignatureChange])
+  }, [])
 
   const getPos = (e) => {
     const canvas = canvasRef.current

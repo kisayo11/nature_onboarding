@@ -122,7 +122,7 @@ const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
       </form>
 
       {message && (
-        <div style={{ padding: '1rem', borderRadius: '10px', background: '#fff7ed', color: '#9a3412', marginBottom: '1rem' }}>
+        <div role="alert" style={{ padding: '1rem', borderRadius: '10px', background: '#fff7ed', color: '#9a3412', marginBottom: '1rem' }}>
           {message}
         </div>
       )}
@@ -132,13 +132,8 @@ const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
           <p style={{ marginBottom: '1rem', color: '#047857', fontWeight: 700 }}>
             확인된 직원: {employee.name} / {employee.dept}
           </p>
-          <SignaturePad
-            name={employee.name}
-            birth={employee.birth}
-            googleAppsScriptUrl={googleAppsScriptUrl}
-            onSignatureChange={setSignature}
-          />
-          <button type="button" className="btn-primary" onClick={handleSubmit} disabled={isLoading || !signature} style={{ width: '100%', marginTop: '1.25rem' }}>
+          <SignaturePad onSignatureChange={(sig) => { setSignature(sig); if (sig) setMessage('') }} />
+          <button type="button" className="btn-primary" onClick={handleSubmit} disabled={isLoading} style={{ width: '100%', marginTop: '1.25rem' }}>
             <i className="ph-bold ph-paper-plane-tilt" /> {isLoading ? '저장 중...' : '서명 등록'}
           </button>
         </section>

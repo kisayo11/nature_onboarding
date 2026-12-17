@@ -48,13 +48,14 @@ assert.throws(() => context.assertReviewPin(''), /올바르지 않습니다/)
 assert.doesNotThrow(() => context.assertReviewPin('482910'))
 assert.doesNotThrow(() => context.assertReviewPin(' 482910 '))
 
-// 4-b. PIN 5회 연속 실패 시 잠금 검증
+// 4-b. PIN 5회 연속 실패 시 채널별 잠금 검증 (웹 잠금이 시트 메뉴를 차단하지 않음)
 for (let i = 0; i < 5; i++) {
-  assert.throws(() => context.assertReviewPin('999999'), /올바르지 않습니다/)
+  assert.throws(() => context.assertReviewPin('999999', 'web'), /올바르지 않습니다/)
 }
-assert.throws(() => context.assertReviewPin('482910'), /5분간 잠겼습니다/)
-delete fakeCacheStore.REVIEW_PIN_FAILS
-assert.doesNotThrow(() => context.assertReviewPin('482910'))
+assert.throws(() => context.assertReviewPin('482910', 'web'), /1분간 잠겼습니다/)
+assert.doesNotThrow(() => context.assertReviewPin('482910', 'sheet'))
+delete fakeCacheStore.REVIEW_PIN_FAILS_WEB
+assert.doesNotThrow(() => context.assertReviewPin('482910', 'web'))
 
 // 5. isFileInsideFolder (심사팀 전용 폴더 경계 보호 검증)
 const makeNode = (id, parents = []) => ({
@@ -278,5 +279,59 @@ const fakeCatalogIndex = {
 assert.equal(context.findCatalogEmployee(fakeCatalogIndex, '최간호', '간호부', ''), null)
 assert.equal(normalizeVm(context.findCatalogEmployee(fakeCatalogIndex, '최간호', '간호부', '720505')).birthKey, '720505')
 assert.equal(context.extractBirthHintFromNote('동의서:재사용 · 생년:720505 · 대장:2026-10행'), '720505')
+assert.equal(context.extractPhoneHintFromNote('생년:720505 · 연락처:010-1234-5678'), '010-1234-5678')
+
+// 16. 퇴사자 YYYY-MM-DD 생년월일 정규화, 타임스탬프 서명 파일명 및 2000년대생 onboardingIdentityKey 검증
+assert.equal(context.onboardingIdentityKey('홍길동', '10512'), '홍길동|010512')
+assert.equal(context.onboardingIdentityKey('홍길동', '1992-04-15'), '홍길동|920415')
+const tsSigName = context.signatureFileName('홍길동', '1992-04-15', new Date('2026-12-17T02:30:00Z'))
+assert.match(tsSigName, /^\[서명\] 홍길동_920415_\d{14}\.png$/)
+assert.equal(context.extractBirthKeyFromSignatureName(tsSigName), '920415')
+
+// 17. 연도별 통합문서 동적 연도 계산 (2027년 이후 자동 포함)
+assert.deepEqual(normalizeVm(context.getSupportedArchiveYears(new Date('2026-12-17T00:00:00Z'))), ['2025', '2026'])
+assert.deepEqual(normalizeVm(context.getSupportedArchiveYears(new Date('2027-01-02T00:00:00Z'))), ['2025', '2026', '2027'])
+
+// 18. PNG 서명 엄격 검증 (임의 Drive URL 및 초대용량 차단)
+assert.throws(() => context.assertPngDataUrl('https://drive.google.com/uc?id=12345678901234567890123'), /올바른 PNG/)
+assert.throws(() => context.assertPngDataUrl('data:image/png;base64,' + 'A'.repeat(400001)), /올바른 PNG/)
+assert.doesNotThrow(() => context.assertPngDataUrl('data:image/png;base64,iVBORw0KGgo='))
+
+// 19. 신규 입사 Slack 알림에 서류 3종 링크 전체 포함 검증
+const slackMsg = context.formatCompletionSlackMessage(
+  { name: '김신입', dept: '간호부', job: '간호사(RN)' },
+  false,
+  [
+    { label: '안전보건교육', url: 'https://example.com/1' },
+    { label: '개인정보서약_입사', url: 'https://example.com/2' },
+    { label: '개인정보수집이용동의서', url: 'https://example.com/3' }
+  ],
+  '2026-12-17 11:30'
+)
+assert.match(slackMsg, /https:\/\/example\.com\/1/)
+assert.match(slackMsg, /https:\/\/example\.com\/2/)
+assert.match(slackMsg, /https:\/\/example\.com\/3/)
+
+// 20. resolveAccessRule (배열 기반 읽기 전용 매칭, 별칭·기본규칙·비활성 규칙)
+const defaultRules = context.defaultAccessRules()
+const qpsRule = normalizeVm(context.resolveAccessRule('QPS', 'QPS실', defaultRules))
+assert.equal(qpsRule.matched, true)
+assert.equal(qpsRule.department, '환자안전전담')
+assert.equal(qpsRule.print, 'O')
+const nurseFallback = normalizeVm(context.resolveAccessRule('3W', '미등록직종', defaultRules))
+assert.equal(nurseFallback.matched, true)
+assert.equal(nurseFallback.status, '부서기본규칙')
+assert.equal(nurseFallback.department, '간호부')
+
+// 21. 접근권한 조회 실패 레이트리밋 및 중복 제출 방지
+delete fakeCacheStore.ACCESS_LOOKUP_FAILS
+for (let i = 0; i < 20; i++) context.recordAccessLookupFailure()
+assert.throws(() => context.assertAccessLookupRateLimit(), /잠시 제한되었습니다/)
+delete fakeCacheStore.ACCESS_LOOKUP_FAILS
+assert.doesNotThrow(() => context.assertAccessLookupRateLimit())
+
+context.markRecentSubmission('reg', '김신입', '920415')
+assert.throws(() => context.assertNoRecentDuplicateSubmission('reg', '김신입', '920415'), /중복 제출/)
+assert.doesNotThrow(() => context.assertNoRecentDuplicateSubmission('reg', '김신입', '950101'))
 
 console.log('All review automation logic checks passed.')

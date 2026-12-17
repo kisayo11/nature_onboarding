@@ -5,6 +5,18 @@ const OJT_CACHE_TTL_MS = 5 * 60 * 1000
 let memoryOjtCache = null
 let inflightOjtRequest = null
 
+function safeExternalUrl(raw) {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  const candidate = /^https?:\/\//i.test(text) ? text : (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(text) ? `https://${text}` : '')
+  try {
+    const parsed = new URL(candidate)
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : ''
+  } catch {
+    return ''
+  }
+}
+
 function readCachedOjt() {
   if (memoryOjtCache) return memoryOjtCache
   try {
@@ -236,9 +248,9 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
                       {tool.badge && <span className="tool-badge">{tool.badge}</span>}
                     </div>
                     <p>{tool.category}</p>
-                    {tool.url ? (
+                    {safeExternalUrl(tool.url) ? (
                       <a
-                        href={tool.url}
+                        href={safeExternalUrl(tool.url)}
                         target="_blank"
                         rel="noreferrer"
                         className="tool-link-btn"

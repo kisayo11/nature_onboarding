@@ -1,17 +1,10 @@
-import React, { useState, useEffect } from 'react'
+import React, { useCallback, useState } from 'react'
 import SignaturePad from './SignaturePad'
+import MobileQrSignPanel from './MobileQrSignPanel'
 import SubmissionProgress from './SubmissionProgress'
 import AccessRequestPreview from './AccessRequestPreview'
 import { submitDocument } from '../services/apiClient'
-
-const createSignToken = () => (
-  typeof crypto !== 'undefined' && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 10)}`
-)
-
-const OFFBOARDING_DEPTS = ['진료부', '간호부', '재활치료센터', '원무과', '심사팀', '영양팀', '시설 미화팀', '감염관리실', '약제과', '임상병리실', '영상검사실', '사회사업실']
-const OFFBOARDING_JOBS = ['의사', '간호사(RN)', '간호조무사(AN)', '물리치료사(PT)', '작업치료사(OT)', '방사선사', '임상병리사', '영양사', '조리원', '원무행정', '심사/청구', '시설관리', '미화']
+import { DEPARTMENTS, DOC_TEMPLATES, JOBS } from '../config/constants'
 
 const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
   const params = new URLSearchParams(window.location.search)
@@ -27,9 +20,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
     checkIrp: false
   })
   const [signature, setSignature] = useState('')
-  const [signToken, setSignToken] = useState(createSignToken)
   const [sigMethod, setSigMethod] = useState('pc') // 'pc', 'mobile'
-  const [isPolling, setIsPolling] = useState(false)
 
   const [viewedDocs, setViewedDocs] = useState({ resignation: false, securityOff: false, access: false })
   const [activeDoc, setActiveDoc] = useState('')
@@ -40,36 +31,10 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
   const [formError, setFormError] = useState('')
   const [loadedFrames, setLoadedFrames] = useState({})
 
-  const docTemplates = {
-    resignation: '1RZL9NZKAOHarK2mlo0BI9dqljcN7jasJVZ-gtNUzSDk', // 사직서 (Docs ID)
-    securityOff: '1HHaNxruT-k21ftyt1IAJzf6sq0q0n6yaODCX19stLjs'  // 보안서약 (Docs ID)
-  }
-
-  useEffect(() => {
-    let interval;
-    if (sigMethod === 'mobile' && isConfirmed && googleAppsScriptUrl) {
-      setIsPolling(true)
-      interval = setInterval(async () => {
-        try {
-          const response = await fetch(`${googleAppsScriptUrl}?action=getSignature&token=${encodeURIComponent(signToken)}`)
-          const data = await response.json()
-          if (data.result === 'success' && data.exists && data.signatureData) {
-            setSignature(data.signatureData)
-            clearInterval(interval)
-            setIsPolling(false)
-          }
-        } catch (e) {
-          console.error('서명 Polling 중 에러:', e)
-        }
-      }, 2500)
-    } else {
-      setIsPolling(false)
-    }
-
-    return () => {
-      if (interval) clearInterval(interval)
-    }
-  }, [sigMethod, isConfirmed, signToken, googleAppsScriptUrl])
+  const handleSignatureChange = useCallback((sig) => {
+    setSignature(sig)
+    if (sig) setFormError('')
+  }, [])
 
   const handleInputChange = (e) => {
     const { id, value, type, checked } = e.target
@@ -202,7 +167,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
             퇴사 절차를 위해 아래 서류 목록 탭을 눌러 본문 확인 후 인적 사항과 사직 사유를 입력하여 서명을 진행해 주세요.
           </p>
 
-          <form onSubmit={handleSubmit} style={{ marginTop: '1.5rem' }}>
+          <form onSubmit={handleSubmit} noValidate style={{ marginTop: '1.5rem' }}>
             <div className="form-group">
               <p style={{ color: '#B91C1C', marginBottom: '0.5rem', fontWeight: '700', fontSize: '0.9rem' }}>
                 [퇴직 서류 선택 - 아래 세 탭을 모두 클릭해 확인해야 서명란이 열립니다 ⚠️]
@@ -231,7 +196,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                   </p>
                   {activeDoc !== 'access' && (
                     <a
-                      href={`https://docs.google.com/document/d/${docTemplates[activeDoc]}/preview`}
+                      href={`https://docs.google.com/document/d/${DOC_TEMPLATES[activeDoc]}/preview`}
                       target="_blank"
                       rel="noreferrer"
                       className="doc-open-link"
@@ -253,7 +218,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                   <div className="iframe-loading-wrap">
                     {!loadedFrames[activeDoc] && <p className="iframe-loading-hint" role="status">문서를 불러오는 중입니다...</p>}
                     <iframe
-                      src={`https://docs.google.com/document/d/${docTemplates[activeDoc]}/preview`}
+                      src={`https://docs.google.com/document/d/${DOC_TEMPLATES[activeDoc]}/preview`}
                       title="Document Preview"
                       loading="lazy"
                       onLoad={() => setLoadedFrames((p) => ({ ...p, [activeDoc]: true }))}
@@ -269,14 +234,14 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
               <label htmlFor="empJob" style={{ color: '#B91C1C' }}>[직종 / Job Title]</label>
               <input type="text" id="empJob" name="empJob" list="offJobList" autoComplete="organization-title" enterKeyHint="next" value={formData.empJob} onChange={handleInputChange} required placeholder="예) 간호사, 물리치료사, 원무행정 등" />
               <datalist id="offJobList">
-                {OFFBOARDING_JOBS.map((j) => <option key={j} value={j} />)}
+                {JOBS.map((j) => <option key={j} value={j} />)}
               </datalist>
             </div>
             <div className="form-group">
               <label htmlFor="empDept" style={{ color: '#B91C1C' }}>[소속 부서 / Department]</label>
               <input type="text" id="empDept" name="empDept" list="offDeptList" autoComplete="organization" enterKeyHint="next" value={formData.empDept} onChange={handleInputChange} required placeholder="예) 간호부, 원무과 등" />
               <datalist id="offDeptList">
-                {OFFBOARDING_DEPTS.map((d) => <option key={d} value={d} />)}
+                {DEPARTMENTS.map((d) => <option key={d} value={d} />)}
               </datalist>
             </div>
             <div className="form-group">
@@ -377,59 +342,20 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                 )}
 
                 {(selfService || sigMethod === 'pc') && (
-                  <SignaturePad
-                    name={formData.empName}
-                    birth={formData.empBirth}
-                    googleAppsScriptUrl={googleAppsScriptUrl}
-                    onSignatureChange={setSignature}
-                  />
+                  <SignaturePad onSignatureChange={handleSignatureChange} />
                 )}
 
                 {!selfService && sigMethod === 'mobile' && (
-                  <div style={{ textAlign: 'center', padding: '1.5rem', border: '1px solid #cbd5e1', borderRadius: '12px', backgroundColor: '#f8fafc', marginBottom: '1rem' }}>
-                    <h4 style={{ marginBottom: '1rem', color: '#c2410c', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                      <i className="ph-fill ph-cell-tower"></i> 대면 모바일 서명 진행
-                    </h4>
-                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-                      퇴사자분은 아래 QR 코드를 본인 휴대폰으로 스캔하여 서명을 진행해 주세요. (10분 유효)
-                    </p>
-                    <div style={{ display: 'inline-block', padding: '10px', backgroundColor: 'white', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-                      <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-                          `${window.location.origin}${window.location.pathname}?view=mobile-sign&type=offboarding&token=${encodeURIComponent(signToken)}`
-                        )}`}
-                        alt="Signature QR Code"
-                        style={{ display: 'block', width: '180px', height: '180px' }}
-                      />
-                    </div>
-                    {isPolling ? (
-                      <p style={{ fontSize: '0.85rem', color: '#c2410c', fontWeight: 'bold' }}>
-                        <i className="ph-bold ph-spinner" aria-hidden="true" style={{ animation: 'spin 1s linear infinite', marginRight: '0.25rem', display: 'inline-block' }}></i>
-                        모바일 서명 대기 중... (실시간 감지 작동 중)
-                      </p>
-                    ) : signature ? (
-                      <div>
-                        <p style={{ fontSize: '0.85rem', color: '#10B981', fontWeight: 'bold', marginBottom: '0.5rem' }}>
-                          <i className="ph-fill ph-check-circle" aria-hidden="true"></i> 모바일 서명이 감지되었습니다!
-                        </p>
-                        <div style={{ width: '120px', height: '70px', margin: '0 auto', border: '1px solid #cbd5e1', borderRadius: '4px', backgroundColor: 'white', overflow: 'hidden' }}>
-                          <img src={signature} alt="Captured Signature" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                        </div>
-                      </div>
-                    ) : (
-                      <p style={{ fontSize: '0.85rem', color: '#be123c' }}>
-                        퇴사 정보(이름, 생년월일) 확인 후 감지가 시작됩니다.
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-clear"
-                      style={{ marginTop: '0.6rem' }}
-                      onClick={() => { setSignature(''); setSignToken(createSignToken()) }}
-                    >
-                      <i className="ph-bold ph-arrows-clockwise" aria-hidden="true"></i> QR 새로고침
-                    </button>
-                  </div>
+                  <MobileQrSignPanel
+                    googleAppsScriptUrl={googleAppsScriptUrl}
+                    signType="offboarding"
+                    active={isConfirmed && sigMethod === 'mobile'}
+                    signature={signature}
+                    onSignatureCaptured={handleSignatureChange}
+                    title="대면 모바일 서명 진행"
+                    description="퇴사자분은 아래 QR 코드를 본인 휴대폰으로 스캔하여 서명을 진행해 주세요. (10분 유효)"
+                    accentColor="#c2410c"
+                  />
                 )}
 
                 <button

@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { submitRegistration } from '../services/apiClient'
+import { DEPARTMENTS, DOC_TEMPLATES, JOBS } from '../config/constants'
 import PrivacyConsentDocument from './PrivacyConsentDocument'
 import SignaturePad from './SignaturePad'
+import MobileQrSignPanel from './MobileQrSignPanel'
 import SubmissionProgress from './SubmissionProgress'
 import AccessRequestPreview from './AccessRequestPreview'
 
@@ -28,25 +30,14 @@ const initialForm = {
   opinion: ''
 }
 
-const departments = ['진료부', '간호부', '재활치료센터', '원무과', '심사팀', '시설 미화팀', '영양팀', '기타']
-const jobs = ['의사', '간호사(RN)', '간호조무사(AN)', '물리치료사(PT)', '작업치료사(OT)', '방사선사', '임상병리사', '영양사', '조리원', '원무행정', '심사/청구', '시설관리', '미화', '기타']
-
-const docTemplates = {
-  training: '1uQvHrouIG94qp-txtvDrwu1n1F_cu_52QaYg7b9emVU', // 안전보건교육
-  privacy: '13b98fzAIaf1UtNVmlqqBFyLWQPMDmlnheIKp4jDBoUk'   // 개인정보서약서
-}
+const departments = [...DEPARTMENTS, '기타']
+const jobs = [...JOBS, '기타']
 
 const steps = [
   { step: 1, title: '기본 인적사항', icon: 'ph-user' },
   { step: 2, title: '학력·경력 및 자격', icon: 'ph-graduation-cap' },
   { step: 3, title: '서약 확인 및 서명', icon: 'ph-pen-nib' }
 ]
-
-const createSignToken = () => (
-  typeof crypto !== 'undefined' && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 10)}`
-)
 
 function loadSavedDraft() {
   try {
@@ -73,7 +64,11 @@ function validateStep1Field(fieldName, data) {
     case 'customDepartment': return data.department === '기타' && !val ? '기타 부서명을 직접 입력해 주세요.' : ''
     case 'job': return val ? '' : '직종을 입력해 주세요.'
     case 'hireDate': return val ? '' : '입사일을 선택해 주세요.'
-    case 'residentNumber': return /^\d{6}-\d{7}$/.test(val) ? '' : '주민등록번호 13자리를 입력해 주세요 (예: 900101-1234567).'
+    case 'residentNumber': {
+      const m = val.match(/^(\d{2})(\d{2})(\d{2})-\d{7}$/)
+      const validDate = Boolean(m && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31)
+      return validDate ? '' : '주민등록번호 13자리를 올바르게 입력해 주세요 (예: 900101-1234567).'
+    }
     case 'phone': return val ? '' : '전화번호를 입력해 주세요 (예: 010-1234-5678).'
     case 'email': return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val) ? '' : '올바른 이메일 주소를 입력해 주세요 (예: name@example.com).'
     case 'emergencyContact': return val ? '' : '비상연락망(전화번호 / 관계 / 성명)을 입력해 주세요.'
@@ -84,16 +79,14 @@ function validateStep1Field(fieldName, data) {
 const STEP1_REQUIRED_FIELDS = ['name', 'department', 'customDepartment', 'job', 'hireDate', 'residentNumber', 'phone', 'email', 'emergencyContact']
 
 const RegistrationForm = ({ googleAppsScriptUrl }) => {
-  const restored = loadSavedDraft()
+  const [restoredDraft] = useState(loadSavedDraft)
   const [currentStep, setCurrentStep] = useState(1)
-  const [formData, setFormData] = useState(() => restored || initialForm)
-  const [hasRestoredDraft, setHasRestoredDraft] = useState(Boolean(restored))
+  const [formData, setFormData] = useState(() => restoredDraft || initialForm)
+  const [hasRestoredDraft, setHasRestoredDraft] = useState(Boolean(restoredDraft))
   const [fieldErrors, setFieldErrors] = useState({})
   const [submitError, setSubmitError] = useState('')
   const [signature, setSignature] = useState('')
-  const [signToken, setSignToken] = useState(createSignToken)
   const [sigMethod, setSigMethod] = useState('pc')
-  const [isPolling, setIsPolling] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [accessWarning, setAccessWarning] = useState('')
@@ -102,6 +95,11 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   const [loadedFrames, setLoadedFrames] = useState({})
   const stepHeadingRef = useRef(null)
   const mountedRef = useRef(false)
+
+  const handleSignatureChange = useCallback((sig) => {
+    setSignature(sig)
+    if (sig) setSubmitError('')
+  }, [])
 
   const hasUserInput = Boolean(
     formData.name || formData.phone || formData.email || formData.department || formData.job || formData.education || formData.career
@@ -145,6 +143,9 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
     setFormData(initialForm)
     setFieldErrors({})
     setSubmitError('')
+    setSignature('')
+    setActiveDocTab('consent')
+    setViewedDocs({ consent: true, training: false, privacy: false, access: false })
     setHasRestoredDraft(false)
     setCurrentStep(1)
   }
@@ -179,7 +180,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   }
 
   const birthKey = formData.residentNumber.replace(/[^0-9]/g, '').slice(0, 6)
-  const mobileSignUrl = `${window.location.origin}${window.location.pathname}?view=mobile-sign&type=register&token=${encodeURIComponent(signToken)}`
 
   const unviewedDocLabels = [
     !viewedDocs.consent && '개인정보 수집·이용 동의서',
@@ -225,30 +225,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
     setCurrentStep((prev) => Math.max(prev - 1, 1))
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
-
-  useEffect(() => {
-    if (currentStep !== 3 || sigMethod !== 'mobile' || !allConsented || !googleAppsScriptUrl) {
-      setIsPolling(false)
-      return undefined
-    }
-
-    setIsPolling(true)
-    const interval = setInterval(async () => {
-      try {
-        const response = await fetch(`${googleAppsScriptUrl}?action=getSignature&token=${encodeURIComponent(signToken)}`)
-        const data = await response.json()
-        if (data.result === 'success' && data.exists && data.signatureData) {
-          setSignature(data.signatureData)
-          setIsPolling(false)
-          clearInterval(interval)
-        }
-      } catch (error) {
-        console.error('모바일 서명 확인 중 오류:', error)
-      }
-    }, 2500)
-
-    return () => clearInterval(interval)
-  }, [currentStep, sigMethod, allConsented, signToken, googleAppsScriptUrl])
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -347,8 +323,12 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                 aria-current={isActive ? 'step' : undefined}
                 onClick={() => {
                   if (item.step < currentStep) setCurrentStep(item.step)
-                  else if (item.step === 2 && currentStep === 1) goToNextStep()
-                  else if (item.step === 3 && currentStep === 2) goToNextStep()
+                  else if (item.step > currentStep) {
+                    if (currentStep === 1 && !validateStep1()) return
+                    setSubmitError('')
+                    setCurrentStep(item.step)
+                    window.scrollTo({ top: 0, behavior: 'smooth' })
+                  }
                 }}
               >
                 <div className="wizard-step-circle">
@@ -679,7 +659,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                           <i className="ph-fill ph-shield-check" aria-hidden="true"></i> 안전보건교육 (문서 미리보기)
                         </h3>
                         <a
-                          href={`https://docs.google.com/document/d/${docTemplates.training}/preview`}
+                          href={`https://docs.google.com/document/d/${DOC_TEMPLATES.training}/preview`}
                           target="_blank"
                           rel="noreferrer"
                           className="doc-open-link"
@@ -705,7 +685,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                       <div className="iframe-loading-wrap">
                         {!loadedFrames.training && <p className="iframe-loading-hint" role="status">문서를 불러오는 중입니다...</p>}
                         <iframe
-                          src={`https://docs.google.com/document/d/${docTemplates.training}/preview`}
+                          src={`https://docs.google.com/document/d/${DOC_TEMPLATES.training}/preview`}
                           title="안전보건교육 미리보기"
                           loading="lazy"
                           onLoad={() => setLoadedFrames((p) => ({ ...p, training: true }))}
@@ -722,7 +702,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                           <i className="ph-fill ph-lock-key" aria-hidden="true"></i> 개인정보서약서 (문서 미리보기)
                         </h3>
                         <a
-                          href={`https://docs.google.com/document/d/${docTemplates.privacy}/preview`}
+                          href={`https://docs.google.com/document/d/${DOC_TEMPLATES.privacy}/preview`}
                           target="_blank"
                           rel="noreferrer"
                           className="doc-open-link"
@@ -733,7 +713,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                       <div className="iframe-loading-wrap">
                         {!loadedFrames.privacy && <p className="iframe-loading-hint" role="status">문서를 불러오는 중입니다...</p>}
                         <iframe
-                          src={`https://docs.google.com/document/d/${docTemplates.privacy}/preview`}
+                          src={`https://docs.google.com/document/d/${DOC_TEMPLATES.privacy}/preview`}
                           title="개인정보서약서 미리보기"
                           loading="lazy"
                           onLoad={() => setLoadedFrames((p) => ({ ...p, privacy: true }))}
@@ -818,26 +798,17 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                     </div>
 
                     {sigMethod === 'pc' && (
-                      <SignaturePad onSignatureChange={(sig) => { setSignature(sig); if (sig) setSubmitError('') }} />
+                      <SignaturePad onSignatureChange={handleSignatureChange} />
                     )}
 
                     {sigMethod === 'mobile' && (
-                      <div className="remote-sign-panel">
-                        <h4><i className="ph-fill ph-cell-tower" aria-hidden="true"></i> 휴대폰에서 서명하기</h4>
-                        <p>아래 QR 코드를 휴대폰으로 스캔해 서명해 주세요. (10분 유효)</p>
-                        <img className="signature-qr" src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(mobileSignUrl)}`} alt="모바일 서명 QR 코드" width={180} height={180} />
-                        <p className={signature ? 'signature-ready' : 'signature-waiting'} role="status">
-                          {signature ? '모바일 서명이 확인되었습니다.' : isPolling ? '모바일 서명을 기다리고 있습니다...' : '성명과 주민번호를 먼저 입력해 주세요.'}
-                        </p>
-                        <button
-                          type="button"
-                          className="btn-clear"
-                          style={{ marginTop: '0.5rem' }}
-                          onClick={() => { setSignature(''); setSignToken(createSignToken()) }}
-                        >
-                          <i className="ph-bold ph-arrows-clockwise" aria-hidden="true"></i> QR 새로고침
-                        </button>
-                      </div>
+                      <MobileQrSignPanel
+                        googleAppsScriptUrl={googleAppsScriptUrl}
+                        signType="register"
+                        active={currentStep === 3 && sigMethod === 'mobile' && allConsented}
+                        signature={signature}
+                        onSignatureCaptured={handleSignatureChange}
+                      />
                     )}
                   </div>
                 ) : (
