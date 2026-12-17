@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import SignaturePad from './SignaturePad'
 import { lookupAccessEmployee, submitAccessSignature } from '../services/apiClient'
 
-const AccessSignatureView = ({ googleAppsScriptUrl }) => {
+const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
   const [name, setName] = useState('')
   const [dept, setDept] = useState('')
   const [birth, setBirth] = useState('')
@@ -81,14 +81,16 @@ const AccessSignatureView = ({ googleAppsScriptUrl }) => {
   }
 
   return (
-    <div style={{ padding: '1.5rem', maxWidth: '560px', margin: '0 auto' }}>
-      <header style={{ textAlign: 'center', marginBottom: '2rem' }}>
-        <div className="hospital-logo-wrap" style={{ margin: '0 auto 1rem' }}>
-          <i className="ph-fill ph-signature" />
-        </div>
-        <h1 style={{ fontSize: '1.8rem', marginBottom: '0.6rem' }}>접근권한 요청서 서명 등록</h1>
-        <p style={{ color: 'var(--text-muted)' }}>담당자 확인 아래 이름, 소속 부서, 생년월일 6자리를 입력해 주세요.</p>
-      </header>
+    <div style={{ padding: embedded ? '0' : '1.5rem', maxWidth: '560px', margin: '0 auto' }}>
+      {!embedded && (
+        <header style={{ textAlign: 'center', marginBottom: '2rem' }}>
+          <div className="hospital-logo-wrap" style={{ margin: '0 auto 1rem' }}>
+            <i className="ph-fill ph-signature" aria-hidden="true" />
+          </div>
+          <h1 style={{ fontSize: '1.8rem', marginBottom: '0.6rem' }}>접근권한 요청서 서명 등록</h1>
+          <p style={{ color: 'var(--text-muted)' }}>담당자 확인 아래 이름, 소속 부서, 생년월일 6자리를 입력해 주세요.</p>
+        </header>
+      )}
 
       <form onSubmit={handleLookup} className="step-card visible" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
         <div className="form-group">

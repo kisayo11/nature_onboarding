@@ -3,31 +3,52 @@ import React, { useRef, useEffect } from 'react'
 const SignaturePad = ({ onSignatureChange }) => {
   const canvasRef = useRef(null)
   const drawingRef = useRef(false)
+  const hasStrokeRef = useRef(false)
+  const lastWidthPxRef = useRef(0)
   const lastPointRef = useRef(null)
   const lastWidthRef = useRef(4.5)
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const resizeCanvas = () => {
-      const rect = canvas.parentElement.getBoundingClientRect()
-      const ratio = window.devicePixelRatio || 1
-      canvas.width = rect.width * ratio
-      canvas.height = 200 * ratio
-      canvas.style.width = '100%'
-      canvas.style.height = '200px'
-      const ctx = canvas.getContext('2d')
-      ctx.scale(ratio, ratio)
+    const setupCtx = (ctx, ratio) => {
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
       ctx.strokeStyle = '#111111'
       ctx.lineWidth = 4.5
       ctx.lineCap = 'round'
       ctx.lineJoin = 'round'
     }
+    const resizeCanvas = () => {
+      const rect = canvas.parentElement.getBoundingClientRect()
+      const cssWidth = Math.round(rect.width)
+      if (!cssWidth) return
+      // 모바일 주소창 높이 변화 등 가로 폭이 그대로인 resize에서는 서명을 유지한다.
+      if (lastWidthPxRef.current === cssWidth && canvas.width > 0) return
+
+      const previousSnapshot = hasStrokeRef.current ? canvas.toDataURL('image/png') : ''
+      const ratio = window.devicePixelRatio || 1
+      lastWidthPxRef.current = cssWidth
+      canvas.width = cssWidth * ratio
+      canvas.height = 200 * ratio
+      canvas.style.width = '100%'
+      canvas.style.height = '200px'
+      const ctx = canvas.getContext('2d')
+      setupCtx(ctx, ratio)
+
+      if (previousSnapshot) {
+        const img = new Image()
+        img.onload = () => {
+          ctx.drawImage(img, 0, 0, cssWidth, 200)
+          onSignatureChange(canvas.toDataURL('image/png'))
+        }
+        img.src = previousSnapshot
+      }
+    }
 
     resizeCanvas()
     window.addEventListener('resize', resizeCanvas)
     return () => window.removeEventListener('resize', resizeCanvas)
-  }, [])
+  }, [onSignatureChange])
 
   const getPos = (e) => {
     const canvas = canvasRef.current
@@ -45,6 +66,7 @@ const SignaturePad = ({ onSignatureChange }) => {
     if (!canvas) return
     canvas.setPointerCapture?.(e.pointerId)
     drawingRef.current = true
+    hasStrokeRef.current = true
     const ctx = canvas.getContext('2d')
     const pos = getPos(e)
     lastPointRef.current = pos
@@ -99,24 +121,31 @@ const SignaturePad = ({ onSignatureChange }) => {
       ctx.clearRect(0, 0, w, h)
     }
     drawingRef.current = false
+    hasStrokeRef.current = false
     lastPointRef.current = null
     onSignatureChange('')
   }
 
   return (
     <div className="form-group" style={{ position: 'relative' }}>
-      <label style={{ color: '#047857', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-        <span style={{ fontWeight: '700' }}>
+      <div className="signature-pad-header">
+        <span className="signature-pad-label">
           [전자서명] 아래 영역에 손가락/터치로 서명을 직접 그려주세요.
         </span>
-        <button type="button" className="btn-clear" onClick={clearCanvas} style={{ fontSize: '0.8rem', padding: '2px 8px', borderRadius: '4px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc' }}>
-          지우기 <i className="ph-bold ph-eraser"></i>
+        <button
+          type="button"
+          className="btn-clear signature-clear-btn"
+          onClick={clearCanvas}
+          aria-label="서명 지우기"
+        >
+          지우기 <i className="ph-bold ph-eraser" aria-hidden="true"></i>
         </button>
-      </label>
+      </div>
 
       <canvas
         ref={canvasRef}
         className="signature-pad"
+        aria-label="전자서명 입력 영역"
         style={{
           border: '2px dashed rgba(16, 185, 129, 0.4)',
           backgroundColor: '#ffffff',

@@ -162,6 +162,10 @@ body {
     opacity: 0.5;
 }
 
+.timeline.timeline--single::before {
+    display: none;
+}
+
 @media (max-width: 768px) {
     .timeline::before {
         display: none;
@@ -278,11 +282,11 @@ body {
     display: block;
     margin-top: 0.4rem;
     font-size: 0.85em;
-    color: #E11D48;
+    color: #BE123C;
     background: #FFF1F2;
     padding: 0.4rem 0.8rem;
     border-radius: 6px;
-    border-left: 3px solid #E11D48;
+    border-left: 3px solid #BE123C;
 }
 
 /* --- Role Breakdown Box --- */
@@ -305,6 +309,7 @@ body {
     border-left-color: var(--text-muted);
 }
 
+.role-group h3,
 .role-group h4 {
     font-size: 1.05rem;
     color: var(--text-main);
@@ -429,7 +434,7 @@ body {
     border-color: #BBF7D0;
 }
 
-.info-box i {
+.info-box > i {
     font-size: 1.8rem;
     color: var(--primary);
     margin-bottom: 0.5rem;
@@ -765,6 +770,31 @@ body {
     box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.1);
 }
 
+.signature-pad-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.signature-pad-label {
+    color: #047857;
+    font-weight: 700;
+    font-size: 0.9rem;
+    line-height: 1.4;
+}
+
+.signature-clear-btn {
+    font-size: 0.8rem;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background-color: #f8fafc;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
 .signature-pad {
     border: 2px dashed rgba(16, 185, 129, 0.4);
     border-radius: 12px;
@@ -833,16 +863,18 @@ body {
     border: 2px solid #e2e8f0;
     padding: 1rem 0.5rem;
     border-radius: 12px;
+    font-family: inherit;
     font-size: 0.9rem;
     font-weight: 700;
-    color: #64748b;
+    color: #475569;
     cursor: pointer;
-    transition: all 0.3s ease;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
     text-align: center;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.5rem;
+    width: 100%;
 }
 
 .doc-tab i {
@@ -962,17 +994,23 @@ body {
     flex: 1;
     padding: 0.75rem;
     text-align: center;
+    font-family: inherit;
     font-weight: 600;
     font-size: 0.95rem;
     cursor: pointer;
+    border: none;
+    background: transparent;
     border-radius: 8px;
     transition: all 0.2s ease;
-    color: #64748b;
+    color: #475569;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .mode-tab.active {
     background: white;
-    color: #0d9488;
+    color: #0f766e;
     box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
 }
 
@@ -1086,6 +1124,7 @@ body {
         padding: 0.8rem 1rem;
     }
     
+    .role-group h3,
     .role-group h4 {
         font-size: 0.95rem;
     }
@@ -1123,7 +1162,32 @@ body {
         padding: 1rem;
     }
     
-    .signature-pad {
+    .signature-pad-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.signature-pad-label {
+    color: #047857;
+    font-weight: 700;
+    font-size: 0.9rem;
+    line-height: 1.4;
+}
+
+.signature-clear-btn {
+    font-size: 0.8rem;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background-color: #f8fafc;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.signature-pad {
         height: 160px; /* 모바일에서 손가락 드로잉 영역 비율 조정 */
     }
     
@@ -1150,26 +1214,57 @@ body {
     }
 }
 
-/* Unviewed Document Tab Pulsing Style for Click Guide */
+/* Unviewed Document Tab Highlight without Geometry Jitter */
 .doc-tab.not-viewed {
-    border-color: #f59e0b;
+    border-color: #d97706;
     background: #fffbeb;
-    color: #d97706;
+    color: #92400e;
     animation: pulseBorder 1.8s infinite;
 }
 
 @keyframes pulseBorder {
     0% {
-        box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.4);
-        transform: scale(1);
-    }
-    50% {
-        transform: scale(1.02);
+        box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.35);
     }
     100% {
-        box-shadow: 0 0 0 8px rgba(245, 158, 11, 0);
-        transform: scale(1);
+        box-shadow: 0 0 0 6px rgba(217, 119, 6, 0);
     }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .doc-tab.not-viewed {
+        animation: none;
+    }
+}
+
+.ojt-accordion-header {
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin-bottom: 0;
+    font-family: inherit;
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.accordion-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: #0F766E;
+    font-weight: 700;
+    font-size: 0.88rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.review-login-card p {
+    word-break: keep-all;
 }
 
 /* --- OJT Quick Guide Banner Button & Modal Styling --- */

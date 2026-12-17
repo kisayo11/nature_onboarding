@@ -191,4 +191,25 @@ assert.equal(f2026.trashed, false)
 context.pruneEmptyReviewFolders(fOutside, 'REVIEW_ROOT', 4)
 assert.equal(fOutside.trashed, false) // 외부 폴더 보호
 
+// 11. 부서 정규화 일관성 검증 (원무 행정 <-> 원무과, 시설 미화팀, 심사팀)
+assert.equal(context.normalizeDepartment('원무 행정'), '원무과')
+assert.equal(context.normalizeDepartment('원무과'), '원무과')
+assert.equal(context.canonicalAccessDepartment('원무 행정'), '원무과')
+assert.equal(context.canonicalAccessDepartment('시설팀'), '시설 미화팀')
+assert.equal(context.canonicalAccessDepartment('심사/청구'), '심사팀')
+
+// 12. 읽기 전용 doGet 캐시 헬퍼 검증
+let loaderCalls = 0
+const firstLoad = normalizeVm(context.getCachedValue('TEST_CACHE_KEY', 300, () => {
+  loaderCalls++
+  return { ok: true, count: 33 }
+}))
+const secondLoad = normalizeVm(context.getCachedValue('TEST_CACHE_KEY', 300, () => {
+  loaderCalls++
+  return { ok: false, count: 0 }
+}))
+assert.equal(loaderCalls, 1)
+assert.deepEqual(firstLoad, { ok: true, count: 33 })
+assert.deepEqual(secondLoad, { ok: true, count: 33 })
+
 console.log('All review automation logic checks passed.')

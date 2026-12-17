@@ -10,6 +10,9 @@ const createSignToken = () => (
     : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 10)}`
 )
 
+const OFFBOARDING_DEPTS = ['진료부', '간호부', '재활치료센터', '원무과', '심사팀', '영양팀', '시설 미화팀', '감염관리실', '약제과', '임상병리실', '영상검사실', '사회사업실']
+const OFFBOARDING_JOBS = ['의사', '간호사(RN)', '간호조무사(AN)', '물리치료사(PT)', '작업치료사(OT)', '방사선사', '임상병리사', '영양사', '조리원', '원무행정', '심사/청구', '시설관리', '미화']
+
 const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
   const params = new URLSearchParams(window.location.search)
   const [formData, setFormData] = useState({
@@ -24,7 +27,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
     checkIrp: false
   })
   const [signature, setSignature] = useState('')
-  const [signToken] = useState(createSignToken)
+  const [signToken, setSignToken] = useState(createSignToken)
   const [sigMethod, setSigMethod] = useState('pc') // 'pc', 'mobile'
   const [isPolling, setIsPolling] = useState(false)
 
@@ -186,30 +189,30 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
 
           <form onSubmit={handleSubmit} style={{ marginTop: '1.5rem' }}>
             <div className="form-group">
-              <label style={{ color: '#B91C1C', marginBottom: '0.5rem', display: 'block', fontWeight: '700' }}>
+              <p style={{ color: '#B91C1C', marginBottom: '0.5rem', fontWeight: '700', fontSize: '0.9rem' }}>
                 [퇴직 서류 선택 - 아래 세 탭을 모두 클릭해 확인해야 서명란이 열립니다 ⚠️]
-              </label>
-              <div className="doc-selector">
-                <div className={`doc-tab ${activeDoc === 'resignation' ? 'active' : (viewedDocs.resignation ? 'viewed' : 'not-viewed')}`} onClick={() => selectDocTab('resignation')}>
-                  <i className="ph-bold ph-file-text"></i>
+              </p>
+              <div className="doc-selector" role="tablist" aria-label="퇴직 필수 서류 확인">
+                <button type="button" role="tab" aria-selected={activeDoc === 'resignation'} className={`doc-tab ${activeDoc === 'resignation' ? 'active' : (viewedDocs.resignation ? 'viewed' : 'not-viewed')}`} onClick={() => selectDocTab('resignation')}>
+                  <i className="ph-bold ph-file-text" aria-hidden="true"></i>
                   <span>사직원 {!viewedDocs.resignation && ' (미확인 ⚠️)'}</span>
-                </div>
-                <div className={`doc-tab ${activeDoc === 'securityOff' ? 'active' : (viewedDocs.securityOff ? 'viewed' : 'not-viewed')}`} onClick={() => selectDocTab('securityOff')}>
-                  <i className="ph-bold ph-shield-warning"></i>
+                </button>
+                <button type="button" role="tab" aria-selected={activeDoc === 'securityOff'} className={`doc-tab ${activeDoc === 'securityOff' ? 'active' : (viewedDocs.securityOff ? 'viewed' : 'not-viewed')}`} onClick={() => selectDocTab('securityOff')}>
+                  <i className="ph-bold ph-shield-warning" aria-hidden="true"></i>
                   <span>보안서약서 {!viewedDocs.securityOff && ' (미확인 ⚠️)'}</span>
-                </div>
-                <div className={`doc-tab ${activeDoc === 'access' ? 'active' : (viewedDocs.access ? 'viewed' : 'not-viewed')}`} onClick={() => selectDocTab('access')}>
-                  <i className="ph-bold ph-identification-card"></i>
+                </button>
+                <button type="button" role="tab" aria-selected={activeDoc === 'access'} className={`doc-tab ${activeDoc === 'access' ? 'active' : (viewedDocs.access ? 'viewed' : 'not-viewed')}`} onClick={() => selectDocTab('access')}>
+                  <i className="ph-bold ph-identification-card" aria-hidden="true"></i>
                   <span>접근권한 말소요청서 {!viewedDocs.access && ' (미확인 ⚠️)'}</span>
-                </div>
+                </button>
               </div>
             </div>
 
             {activeDoc && (
               <div style={{ marginBottom: '1.5rem', backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <label style={{ color: '#B91C1C', fontWeight: '600', fontSize: '0.9rem', marginBottom: '0.5rem', display: 'block' }}>
+                <p style={{ color: '#B91C1C', fontWeight: '600', fontSize: '0.9rem', marginBottom: '0.5rem' }}>
                   [서류 미리보기]
-                </label>
+                </p>
                 {activeDoc === 'access' ? (
                   <AccessRequestPreview
                     googleAppsScriptUrl={googleAppsScriptUrl}
@@ -234,28 +237,35 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
 
             <div className="form-group">
               <label htmlFor="empJob" style={{ color: '#B91C1C' }}>[직종 / Job Title]</label>
-              <input type="text" id="empJob" value={formData.empJob} onChange={handleInputChange} required placeholder="예) 간호사, 원무과 등" />
+              <input type="text" id="empJob" name="empJob" list="offJobList" value={formData.empJob} onChange={handleInputChange} required placeholder="예) 간호사, 물리치료사, 원무행정 등" />
+              <datalist id="offJobList">
+                {OFFBOARDING_JOBS.map((j) => <option key={j} value={j} />)}
+              </datalist>
             </div>
             <div className="form-group">
               <label htmlFor="empDept" style={{ color: '#B91C1C' }}>[소속 부서 / Department]</label>
-              <input type="text" id="empDept" value={formData.empDept} onChange={handleInputChange} required placeholder="예) 간호부, 원무과 등" />
+              <input type="text" id="empDept" name="empDept" list="offDeptList" value={formData.empDept} onChange={handleInputChange} required placeholder="예) 간호부, 원무과 등" />
+              <datalist id="offDeptList">
+                {OFFBOARDING_DEPTS.map((d) => <option key={d} value={d} />)}
+              </datalist>
             </div>
             <div className="form-group">
               <label htmlFor="empName" style={{ color: '#B91C1C' }}>[성명 / Name]</label>
-              <input type="text" id="empName" value={formData.empName} onChange={handleInputChange} required placeholder="예) 홍길동" />
+              <input type="text" id="empName" name="empName" autoComplete="name" value={formData.empName} onChange={handleInputChange} required placeholder="예) 홍길동" />
             </div>
             <div className="form-group">
               <label htmlFor="empBirth" style={{ color: '#B91C1C' }}>[생년월일 / Date of Birth]</label>
-              <input type="date" id="empBirth" value={formData.empBirth} onChange={handleInputChange} required />
+              <input type="date" id="empBirth" name="empBirth" autoComplete="bday" value={formData.empBirth} onChange={handleInputChange} required />
             </div>
             <div className="form-group">
               <label htmlFor="resignDate" style={{ color: '#B91C1C' }}>[사직일 / Resignation Date]</label>
-              <input type="date" id="resignDate" value={formData.resignDate} onChange={handleInputChange} required />
+              <input type="date" id="resignDate" name="resignDate" value={formData.resignDate} onChange={handleInputChange} required />
             </div>
             <div className="form-group">
               <label htmlFor="resignReason" style={{ color: '#B91C1C' }}>[사직 사유 / Reason for Resignation]</label>
               <textarea
                 id="resignReason"
+                name="resignReason"
                 rows="3"
                 value={formData.resignReason}
                 onChange={handleInputChange}
@@ -345,7 +355,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                       <i className="ph-fill ph-cell-tower"></i> 대면 모바일 서명 진행
                     </h4>
                     <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-                      퇴사자분은 아래 QR 코드를 본인 휴대폰으로 스캔하여 서명을 진행해 주세요.
+                      퇴사자분은 아래 QR 코드를 본인 휴대폰으로 스캔하여 서명을 진행해 주세요. (10분 유효)
                     </p>
                     <div style={{ display: 'inline-block', padding: '10px', backgroundColor: 'white', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
                       <img
@@ -358,23 +368,31 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                     </div>
                     {isPolling ? (
                       <p style={{ fontSize: '0.85rem', color: '#c2410c', fontWeight: 'bold' }}>
-                        <i className="ph-bold ph-spinner" style={{ animation: 'spin 1s linear infinite', marginRight: '0.25rem', display: 'inline-block' }}></i>
+                        <i className="ph-bold ph-spinner" aria-hidden="true" style={{ animation: 'spin 1s linear infinite', marginRight: '0.25rem', display: 'inline-block' }}></i>
                         모바일 서명 대기 중... (실시간 감지 작동 중)
                       </p>
                     ) : signature ? (
                       <div>
                         <p style={{ fontSize: '0.85rem', color: '#10B981', fontWeight: 'bold', marginBottom: '0.5rem' }}>
-                          <i className="ph-fill ph-check-circle"></i> 모바일 서명이 감지되었습니다!
+                          <i className="ph-fill ph-check-circle" aria-hidden="true"></i> 모바일 서명이 감지되었습니다!
                         </p>
                         <div style={{ width: '120px', height: '70px', margin: '0 auto', border: '1px solid #cbd5e1', borderRadius: '4px', backgroundColor: 'white', overflow: 'hidden' }}>
                           <img src={signature} alt="Captured Signature" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
                         </div>
                       </div>
                     ) : (
-                      <p style={{ fontSize: '0.85rem', color: '#e11d48' }}>
+                      <p style={{ fontSize: '0.85rem', color: '#be123c' }}>
                         퇴사 정보(이름, 생년월일) 확인 후 감지가 시작됩니다.
                       </p>
                     )}
+                    <button
+                      type="button"
+                      className="btn-clear"
+                      style={{ marginTop: '0.6rem' }}
+                      onClick={() => { setSignature(''); setSignToken(createSignToken()) }}
+                    >
+                      <i className="ph-bold ph-arrows-clockwise" aria-hidden="true"></i> QR 새로고침
+                    </button>
                   </div>
                 )}
 

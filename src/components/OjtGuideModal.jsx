@@ -6,6 +6,7 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
   const [searchTerm, setSearchTerm] = useState('')
   const [loading, setLoading] = useState(false)
   const [isLiveSheet, setIsLiveSheet] = useState(false)
+  const [loadError, setLoadError] = useState('')
 
   const [contacts, setContacts] = useState([])
   const [floors, setFloors] = useState([])
@@ -17,6 +18,7 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
     if (!googleAppsScriptUrl) return
 
     setLoading(true)
+    setLoadError('')
     fetch(`${googleAppsScriptUrl}?action=getOjtData`)
       .then((res) => res.json())
       .then((data) => {
@@ -27,20 +29,25 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
           setTools(sheetData.tools || [])
           setWelfare(sheetData.welfare || [])
           setIsLiveSheet(true)
+        } else {
+          setLoadError('OJT 데이터를 불러오지 못했습니다.')
         }
       })
       .catch((err) => {
         console.error('OJT 구글 시트 연동 오류:', err)
+        setLoadError('OJT 데이터를 불러오는 중 네트워크 오류가 발생했습니다.')
       })
       .finally(() => setLoading(false))
   }, [googleAppsScriptUrl])
 
+  const normalizedQuery = searchTerm.trim().toLowerCase()
   const filteredContacts = contacts.filter(
     (c) =>
-      c.role.includes(searchTerm) ||
-      c.name.includes(searchTerm) ||
-      c.ext.includes(searchTerm) ||
-      c.dept.includes(searchTerm)
+      !normalizedQuery ||
+      String(c.role || '').toLowerCase().includes(normalizedQuery) ||
+      String(c.name || '').toLowerCase().includes(normalizedQuery) ||
+      String(c.ext || '').toLowerCase().includes(normalizedQuery) ||
+      String(c.dept || '').toLowerCase().includes(normalizedQuery)
   )
 
   return (
@@ -118,8 +125,8 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
                 ))
               ) : (
                 <div className="no-result">
-                  <i className="ph-bold ph-warning-circle"></i>
-                  <p>검색 결과가 없습니다.</p>
+                  <i className="ph-bold ph-warning-circle" aria-hidden="true"></i>
+                  <p>{loadError || (loading ? '내선번호를 불러오는 중입니다...' : '검색 결과가 없습니다.')}</p>
                 </div>
               )}
             </div>
@@ -206,12 +213,13 @@ export const OjtGuideSection = ({ googleAppsScriptUrl, defaultOpen = false }) =>
 
   return (
     <article className={`step-card ojt-top-card visible ${isExpanded ? 'expanded' : 'collapsed'}`}>
-      <div
+      <button
+        type="button"
         className="step-header ojt-accordion-header"
+        aria-expanded={isExpanded}
         onClick={() => setIsExpanded(!isExpanded)}
-        style={{ cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', textAlign: 'left', minWidth: 0 }}>
           <div className="step-badge ojt-badge-top">OJT</div>
           <div className="step-title-wrapper">
             <h2 style={{ margin: 0, fontSize: '1.15rem', color: '#0F766E', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -219,11 +227,11 @@ export const OjtGuideSection = ({ googleAppsScriptUrl, defaultOpen = false }) =>
             </h2>
           </div>
         </div>
-        <div className="accordion-toggle-btn" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#0F766E', fontWeight: 700, fontSize: '0.88rem' }}>
+        <span className="accordion-toggle-btn">
           <span>{isExpanded ? '가이드 접기' : '가이드 펼쳐보기'}</span>
-          <i className={`ph-bold ${isExpanded ? 'ph-caret-up' : 'ph-caret-down'}`} style={{ fontSize: '1.2rem' }}></i>
-        </div>
-      </div>
+          <i className={`ph-bold ${isExpanded ? 'ph-caret-up' : 'ph-caret-down'}`} aria-hidden="true" style={{ fontSize: '1.2rem' }}></i>
+        </span>
+      </button>
 
       {isExpanded && (
         <div className="step-body ojt-accordion-body" style={{ borderTop: '1px solid #CCFBF1', marginTop: '0.8rem', paddingTop: '1rem', animation: 'fadeIn 0.25s ease-out' }}>
@@ -236,18 +244,33 @@ export const OjtGuideSection = ({ googleAppsScriptUrl, defaultOpen = false }) =>
 
 // 팝업 모달 컴포넌트
 const OjtGuideModal = ({ isOpen, onClose, googleAppsScriptUrl }) => {
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
+
   if (!isOpen) return null
 
   return (
     <div className="ojt-modal-backdrop" onClick={onClose}>
-      <div className="ojt-modal-content" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="ojt-modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ojt-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="ojt-modal-header">
           <div className="ojt-title-area">
             <span className="ojt-badge">DYNAMIC OJT GUIDE</span>
-            <h2>네이처요양병원 신규직원 퀵 가이드 📖</h2>
+            <h2 id="ojt-modal-title">네이처요양병원 신규직원 퀵 가이드 📖</h2>
           </div>
-          <button className="ojt-close-btn" onClick={onClose} aria-label="닫기">
-            <i className="ph-bold ph-x"></i>
+          <button type="button" className="ojt-close-btn" onClick={onClose} aria-label="닫기">
+            <i className="ph-bold ph-x" aria-hidden="true"></i>
           </button>
         </div>
 

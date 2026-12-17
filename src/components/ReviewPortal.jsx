@@ -63,6 +63,7 @@ const ReviewPortal = () => {
   const [folderUrl, setFolderUrl] = useState('')
   const [employees, setEmployees] = useState([])
   const [rows, setRows] = useState([])
+  const [totalRows, setTotalRows] = useState(0)
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [queue, setQueue] = useState([])
   const [monthFilter, setMonthFilter] = useState('')
@@ -79,6 +80,7 @@ const ReviewPortal = () => {
       setFolderUrl(data.folderUrl || '')
       setEmployees(data.employees || [])
       setRows(data.rows || [])
+      setTotalRows(Number(data.totalRows || (data.rows || []).length))
     } catch (error) {
       sessionStorage.removeItem(SESSION_PIN_KEY)
       setPin('')
@@ -264,6 +266,7 @@ const ReviewPortal = () => {
     try {
       const data = await submitReviewItems(pin, itemsToSend)
       setRows(data.rows || [])
+      setTotalRows(Number(data.totalRows || (data.rows || []).length))
       setQueue([])
       setDraft((prev) => ({ ...EMPTY_DRAFT, type: prev.type }))
       setStatusNotice(formatSummaryMessage(data.summary, data.remaining))
@@ -280,6 +283,7 @@ const ReviewPortal = () => {
     try {
       const data = await retryPendingReviewItems(pin)
       setRows(data.rows || [])
+      setTotalRows(Number(data.totalRows || (data.rows || []).length))
       setStatusNotice(formatSummaryMessage(data.summary, data.remaining))
     } catch (error) {
       alert(error.message || '미완료 건 처리 중 오류가 발생했습니다.')
@@ -304,6 +308,7 @@ const ReviewPortal = () => {
     try {
       const data = await syncReviewRowPdf(pin, row)
       setRows(data.rows || [])
+      setTotalRows(Number(data.totalRows || (data.rows || []).length))
       setStatusNotice(`${row.name}(${row.type}) PDF ${data.syncedCount || 0}건이 수정된 원본 기준으로 갱신되었습니다.`)
     } catch (error) {
       alert(error.message || 'PDF 갱신 중 오류가 발생했습니다.')
@@ -324,6 +329,7 @@ const ReviewPortal = () => {
     try {
       const data = await deleteReviewRow(pin, row)
       setRows(data.rows || [])
+      setTotalRows(Number(data.totalRows || (data.rows || []).length))
       const ledgerHint = row.status === '발급완료' ? ' · ※ 접근권한 관리대장 행은 유지되므로 오발급 시 대장에서 별도 확인해 주세요.' : ''
       setStatusNotice(`${row.name}(${row.type}) 삭제 완료 (파일 ${data.trashedCount || 0}개 휴지통 이동)${ledgerHint}`)
     } catch (error) {
@@ -342,6 +348,7 @@ const ReviewPortal = () => {
           </div>
           <h1>심사팀 서류 발급</h1>
           <p className="step-desc">월별 입·퇴사·부서변경 서류를 한 번에 발급하고 시트로 관리합니다.</p>
+          <input type="text" name="username" autoComplete="username" defaultValue="review-team" hidden readOnly />
           <div className="form-group" style={{ marginTop: '1.5rem', textAlign: 'left' }}>
             <label htmlFor="review-pin">접속 PIN</label>
             <input
@@ -545,7 +552,11 @@ const ReviewPortal = () => {
 
         <section className="step-card visible review-card">
           <div className="review-list-header">
-            <h2>2. 발급 현황 ({filteredRows.length}건{monthFilter || searchQuery.trim() ? ` / 전체 ${rows.length}건` : ''})</h2>
+            <h2>
+              2. 발급 현황 ({filteredRows.length}건
+              {monthFilter || searchQuery.trim() ? ` / 조회 ${rows.length}건` : ''}
+              {totalRows > rows.length ? ` · 최근 ${rows.length}건만 표시 / 전체 ${totalRows}건` : ''})
+            </h2>
             {pendingCount > 0 && (
               <button type="button" className="btn-primary" onClick={handleRetryPending} disabled={busy} style={{ padding: '0.55rem 1rem', fontSize: '0.9rem' }}>
                 <i className="ph-bold ph-play" /> 미완료·서명누락 {pendingCount}건 다시 발급

@@ -545,14 +545,32 @@ function ensureReissueLogSheet(ss) {
   ]);
 }
 
+function getCachedValue(cacheKey, ttlSeconds, loader) {
+  const cache = typeof CacheService !== "undefined" ? CacheService.getScriptCache() : null;
+  if (cache) {
+    const cached = cache.get(cacheKey);
+    if (cached) {
+      try { return JSON.parse(cached); } catch (ignored) {}
+    }
+  }
+  const fresh = loader();
+  if (cache) {
+    try {
+      const serialized = JSON.stringify(fresh);
+      if (serialized.length < 90000) cache.put(cacheKey, serialized, ttlSeconds);
+    } catch (ignored) {}
+  }
+  return fresh;
+}
+
 function doGet(e) {
   try {
     const params = (e && e.parameter) || {};
     if (params.action === "getOjtData") {
-      return jsonResponse({ result: "success", data: loadOjtDataFromSheet() });
+      return jsonResponse({ result: "success", data: getCachedValue("OJT_DATA_V1", 300, loadOjtDataFromSheet) });
     }
     if (params.action === "getRegistrationConsent") {
-      return jsonResponse({ result: "success", blocks: loadRegistrationConsentDocument() });
+      return jsonResponse({ result: "success", blocks: getCachedValue("REG_CONSENT_V1", 300, loadRegistrationConsentDocument) });
     }
     if (params.action === "getAccessRule") {
       return getAccessRuleResponse(params);
@@ -630,9 +648,12 @@ function registerEmployee(data) {
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error("다른 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.");
+  const jobId = Utilities.getUuid();
+  const timestamp = new Date();
   const createdFileIds = [];
+  let logRow = 0;
   try {
-    const timestamp = new Date();
+    logRow = startProcessingLog(jobId, timestamp, data.name, "입사(인사등록)");
     const folders = getStorageFolders(false);
     const birthKey = String(data.residentNumber || data.birth || "").replace(/[^0-9]/g, "").slice(0, 6);
     data.birth = data.birth || birthKey;
@@ -642,11 +663,19 @@ function registerEmployee(data) {
 
     const signatureData = Object.assign({}, data, { birth: birthKey });
     const signature = resolveSignature(signatureData, folders.signature);
+    updateProcessingLog(logRow, "문서 생성", { signatureId: signature.id });
 
     // 1회 서명으로 3대 입사 서류 생성
     const docConsent = generateDocument(TEMPLATE_REGISTRATION_CONSENT_ID, "개인정보수집이용동의서", data, signature.id, timestamp, folders, createdFileIds);
     const docSafety = generateDocument(TEMPLATE_SAFETY_ID, "안전보건교육", data, signature.id, timestamp, folders, createdFileIds);
     const docPrivacy = generateDocument(TEMPLATE_PRIVACY_ID, "개인정보서약_입사", data, signature.id, timestamp, folders, createdFileIds);
+
+    updateProcessingLog(logRow, "시트 기록", {
+      doc1Id: docSafety.docId,
+      pdf1Id: docSafety.pdfId,
+      doc2Id: docPrivacy.docId,
+      pdf2Id: docPrivacy.pdfId
+    });
 
     // 시트 1: 인사기록 응답 시트 (설문지 응답 시트1)
     const regSheet = SpreadsheetApp.openById(REGISTRATION_SPREADSHEET_ID).getSheetByName(REGISTRATION_SHEET);
@@ -665,20 +694,27 @@ function registerEmployee(data) {
     upsertSubmission(data, false, signature.url, docSafety.url, docPrivacy.url, timestamp, docConsent.url);
     const accessSync = safeSyncAccessRequest(data, false, signature.url, timestamp);
 
-    // 알림 발송 (Slack / Solapi SMS)
-    sendCompletionNotifications(data, false, [docSafety, docPrivacy, docConsent], timestamp);
+    // 알림 발송 (입·퇴사 공용 Slack)
+    const notificationErrors = sendCompletionNotifications(data, false, [docSafety, docPrivacy, docConsent], timestamp);
+    const completionErrors = notificationErrors.slice();
+    if (accessSync.status === "failed") completionErrors.push("접근권한: " + accessSync.message);
+    finishProcessingLog(logRow, completionErrors.length ? "완료(일부오류)" : "완료", completionErrors.join(" | "));
 
     return jsonResponse({
       result: "success",
+      jobId: jobId,
       consentUrl: docConsent.url,
       safetyUrl: docSafety.url,
       privacyUrl: docPrivacy.url,
+      notificationStatus: notificationErrors.length ? "failed" : "success",
+      notificationErrors: notificationErrors,
       accessStatus: accessSync.status,
       accessMessage: accessSync.message || "",
       accessRuleStatus: accessSync.accessRuleStatus || ""
     });
   } catch (error) {
     trashFiles(createdFileIds);
+    if (logRow) finishProcessingLog(logRow, "실패", error.message || String(error));
     throw error;
   } finally {
     lock.releaseLock();
@@ -691,17 +727,11 @@ function lookupAccessEmployeeResponse(data) {
   if (!birthKey) throw new Error("생년월일 6자리를 정확히 입력해 주세요.");
   const lookup = findSignatureRegistrationEmployee(data.name, data.dept, birthKey);
   if (!lookup.matches.length) {
-    let message = "이름과 부서가 일치하는 직원을 찾을 수 없습니다.";
-    if (lookup.departmentMatches.length) {
-      message = "생년월일이 직원 정보와 일치하지 않습니다. 담당자에게 문의해 주세요.";
-    } else if (lookup.nameMatches.length) {
-      message = "이름은 확인되지만 부서 정보가 일치하지 않습니다. 담당자에게 문의해 주세요.";
-    }
     return jsonResponse({
       result: "success",
       found: false,
-      status: lookup.nameMatches.length ? "직원정보불일치" : "없음",
-      message: message
+      status: "없음",
+      message: "입력하신 이름·부서·생년월일과 일치하는 직원을 찾을 수 없습니다. 오타가 없는지 확인하거나 담당자에게 문의해 주세요."
     });
   }
 
@@ -727,9 +757,7 @@ function saveAccessSignature(data) {
   try {
     const lookup = findSignatureRegistrationEmployee(data.name, data.dept, birthKey);
     if (!lookup.matches.length) {
-      updateNamedAccessRows(lookup.accessNameMatches, "직원정보불일치");
-      if (lookup.departmentMatches.length) throw new Error("생년월일이 직원 정보와 일치하지 않습니다.");
-      throw new Error("이름과 부서가 일치하는 직원을 찾을 수 없습니다.");
+      throw new Error("입력하신 이름·부서·생년월일과 일치하는 직원을 찾을 수 없습니다.");
     }
     const employee = lookup.matches[0];
     if (lookup.accessRecords.some(function (match) { return match.status === "있음"; }) ||
@@ -943,7 +971,6 @@ function getAccessRuleResponse(data) {
   return jsonResponse({
     result: "success",
     templateId: ACCESS_TEMPLATE_ID,
-    ruleSheetUrl: accessRuleSheetUrl(ruleSheet),
     rule: rule
   });
 }
@@ -1201,7 +1228,7 @@ function canonicalAccessDepartment(value) {
   const normalized = normalizeDepartment(value);
   const known = [
     "진료부", "영양팀", "간호부", "재활치료센터", "감염관리실", "헤모필리아센터",
-    "상담실", "환자안전전담", "원무과", "심사팀"
+    "상담실", "환자안전전담", "원무과", "심사팀", "시설 미화팀"
   ];
   for (let i = 0; i < known.length; i++) {
     if (normalized === normalizeDepartment(known[i])) return known[i];
@@ -1223,6 +1250,9 @@ function normalizeDepartment(value) {
   if (/간호부|간호과|병동|외래|수간호|\b[356]w\b/i.test(text)) return "간호부";
   if (/물리치료센터|작업치료센터|재활.*센터|재활치료/.test(text)) return "재활치료센터";
   if (/영양/.test(text)) return "영양팀";
+  if (/원무/.test(text)) return "원무과";
+  if (/심사/.test(text)) return "심사팀";
+  if (/시설|미화/.test(text)) return "시설미화팀";
   return text;
 }
 
@@ -3001,6 +3031,7 @@ function reviewBootstrapResponse(data) {
     folderUrl: workspace.folder.getUrl(),
     signatureUrl: PRIVACY_SIGNATURE_URL,
     employees: publicEmployees,
+    totalRows: Math.max(0, workspace.sheet.getLastRow() - 1),
     rows: readReviewSheetRowsForClient(workspace.sheet)
   });
 }
@@ -3083,6 +3114,7 @@ function reviewSubmitResponse(data) {
       remaining: processed.remaining,
       sheetUrl: workspace.spreadsheet.getUrl(),
       folderUrl: workspace.folder.getUrl(),
+      totalRows: Math.max(0, workspace.sheet.getLastRow() - 1),
       rows: readReviewSheetRowsForClient(workspace.sheet)
     });
   } finally {
@@ -3103,6 +3135,7 @@ function reviewRetryPendingResponse(data) {
       remaining: processed.remaining,
       sheetUrl: workspace.spreadsheet.getUrl(),
       folderUrl: workspace.folder.getUrl(),
+      totalRows: Math.max(0, workspace.sheet.getLastRow() - 1),
       rows: readReviewSheetRowsForClient(workspace.sheet)
     });
   } finally {
@@ -3853,6 +3886,7 @@ function reviewSyncPdfResponse(data) {
     return jsonResponse({
       result: "success",
       syncedCount: syncedCount,
+      totalRows: Math.max(0, sheet.getLastRow() - 1),
       rows: readReviewSheetRowsForClient(sheet)
     });
   } catch (error) {
@@ -3931,6 +3965,7 @@ function reviewDeleteRowResponse(data) {
     return jsonResponse({
       result: "success",
       trashedCount: trashedCount,
+      totalRows: Math.max(0, sheet.getLastRow() - 1),
       rows: readReviewSheetRowsForClient(sheet)
     });
   } finally {

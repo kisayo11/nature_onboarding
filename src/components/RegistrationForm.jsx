@@ -27,8 +27,8 @@ const initialForm = {
   opinion: ''
 }
 
-const departments = ['진료부', '간호부', '재활치료센터', '원무 행정', '시설 미화팀', '영양팀', '기타']
-const jobs = ['의사', '간호사(RN)', '간호조무사(AN)', '물리치료사(PT)', '작업치료사(OT)', '방사선사', '임상병리사', '영양사', '조리원', '원무행정', '시설관리', '미화', '기타']
+const departments = ['진료부', '간호부', '재활치료센터', '원무과', '심사팀', '시설 미화팀', '영양팀', '기타']
+const jobs = ['의사', '간호사(RN)', '간호조무사(AN)', '물리치료사(PT)', '작업치료사(OT)', '방사선사', '임상병리사', '영양사', '조리원', '원무행정', '심사/청구', '시설관리', '미화', '기타']
 
 const docTemplates = {
   training: '1uQvHrouIG94qp-txtvDrwu1n1F_cu_52QaYg7b9emVU', // 안전보건교육
@@ -51,7 +51,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   const [currentStep, setCurrentStep] = useState(1)
   const [formData, setFormData] = useState(initialForm)
   const [signature, setSignature] = useState('')
-  const [signToken] = useState(createSignToken)
+  const [signToken, setSignToken] = useState(createSignToken)
   const [sigMethod, setSigMethod] = useState('pc')
   const [isPolling, setIsPolling] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -62,6 +62,12 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
 
   const updateField = (event) => {
     const { name, value, type, checked } = event.target
+    if (name === 'residentNumber') {
+      const digits = value.replace(/[^0-9]/g, '').slice(0, 13)
+      const formatted = digits.length > 6 ? `${digits.slice(0, 6)}-${digits.slice(6)}` : digits
+      setFormData((current) => ({ ...current, residentNumber: formatted }))
+      return
+    }
     setFormData((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }))
   }
 
@@ -73,7 +79,13 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   const birthKey = formData.residentNumber.replace(/[^0-9]/g, '').slice(0, 6)
   const mobileSignUrl = `${window.location.origin}${window.location.pathname}?view=mobile-sign&type=register&token=${encodeURIComponent(signToken)}`
 
-  const allDocsViewed = Object.values(viewedDocs).every(Boolean)
+  const unviewedDocLabels = [
+    !viewedDocs.consent && '개인정보 수집·이용 동의서',
+    !viewedDocs.training && '안전보건교육',
+    !viewedDocs.privacy && '개인정보서약서',
+    !viewedDocs.access && '접근권한 부여요청서'
+  ].filter(Boolean)
+  const allDocsViewed = unviewedDocLabels.length === 0
   const allConsented =
     formData.privacyConsent === '동의함' &&
     formData.trainingConsent &&
@@ -108,8 +120,8 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
       document.getElementById('hireDate')?.focus()
       return false
     }
-    if (!formData.residentNumber.trim() || birthKey.length !== 6) {
-      alert('주민번호를 올바르게 입력해 주세요 (앞 6자리 필수).')
+    if (!/^\d{6}-\d{7}$/.test(formData.residentNumber.trim())) {
+      alert('주민등록번호 13자리를 올바르게 입력해 주세요 (예: 900101-1234567).')
       document.getElementById('residentNumber')?.focus()
       return false
     }
@@ -248,6 +260,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                 onClick={() => {
                   if (item.step < currentStep) setCurrentStep(item.step)
                   else if (item.step === 2 && currentStep === 1) goToNextStep()
+                  else if (item.step === 3 && currentStep === 2) goToNextStep()
                 }}
               >
                 <div className="wizard-step-circle">
@@ -308,7 +321,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                       value={formData.job}
                       onChange={updateField}
                       required
-                      placeholder="예) 간호사, 물리치료사, 원무과 등"
+                      placeholder="예) 간호사, 물리치료사, 원무행정 등"
                     />
                     <datalist id="jobList">
                       {jobs.map((j) => <option key={j} value={j} />)}
@@ -340,7 +353,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                   </div>
                   <div className="form-group register-wide">
                     <label htmlFor="emergencyContact">비상연락망 <span>*</span></label>
-                    <input id="emergencyContact" name="emergencyContact" value={formData.emergencyContact} onChange={updateField} required placeholder="전화번호 / 관계 / 성명 (예: 010-0000-0000 / 부 / 홍판서)" />
+                    <input id="emergencyContact" name="emergencyContact" value={formData.emergencyContact} onChange={updateField} required placeholder="예: 010-0000-0000 / 부 / 홍판서" />
                   </div>
                 </div>
               </section>
@@ -398,36 +411,48 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                   원내 규정에 따른 입사서류 3종과 접근권한 부여요청서를 모두 확인한 후, 하단에서 한 번만 전자서명해 주세요.
                 </p>
 
-                {/* 3대 서류 탭 셀렉터 */}
-                <div className="doc-selector" style={{ marginBottom: '1.25rem' }}>
-                  <div
+                {/* 4대 서류 탭 셀렉터 */}
+                <div className="doc-selector" role="tablist" aria-label="입사 필수 서류 확인" style={{ marginBottom: '1.25rem' }}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDocTab === 'consent'}
                     className={`doc-tab ${activeDocTab === 'consent' ? 'active' : (viewedDocs.consent ? 'viewed' : 'not-viewed')}`}
                     onClick={() => selectDocTab('consent')}
                   >
-                    <i className="ph-bold ph-file-text"></i>
+                    <i className="ph-bold ph-file-text" aria-hidden="true"></i>
                     <span>개인정보 수집·이용 동의서</span>
-                  </div>
-                  <div
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDocTab === 'training'}
                     className={`doc-tab ${activeDocTab === 'training' ? 'active' : (viewedDocs.training ? 'viewed' : 'not-viewed')}`}
                     onClick={() => selectDocTab('training')}
                   >
-                    <i className="ph-bold ph-shield-check"></i>
+                    <i className="ph-bold ph-shield-check" aria-hidden="true"></i>
                     <span>안전보건교육 {!viewedDocs.training && ' (미확인 ⚠️)'}</span>
-                  </div>
-                  <div
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDocTab === 'privacy'}
                     className={`doc-tab ${activeDocTab === 'privacy' ? 'active' : (viewedDocs.privacy ? 'viewed' : 'not-viewed')}`}
                     onClick={() => selectDocTab('privacy')}
                   >
-                    <i className="ph-bold ph-lock-key"></i>
+                    <i className="ph-bold ph-lock-key" aria-hidden="true"></i>
                     <span>개인정보서약서 {!viewedDocs.privacy && ' (미확인 ⚠️)'}</span>
-                  </div>
-                  <div
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDocTab === 'access'}
                     className={`doc-tab ${activeDocTab === 'access' ? 'active' : (viewedDocs.access ? 'viewed' : 'not-viewed')}`}
                     onClick={() => selectDocTab('access')}
                   >
-                    <i className="ph-bold ph-identification-card"></i>
+                    <i className="ph-bold ph-identification-card" aria-hidden="true"></i>
                     <span>접근권한 부여요청서 {!viewedDocs.access && ' (미확인 ⚠️)'}</span>
-                  </div>
+                  </button>
                 </div>
 
                 {/* 탭 내용 */}
@@ -565,19 +590,29 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
 
                     {sigMethod === 'mobile' && (
                       <div className="remote-sign-panel">
-                        <h4><i className="ph-fill ph-cell-tower"></i> 휴대폰에서 서명하기</h4>
-                        <p>아래 QR 코드를 휴대폰으로 스캔해 서명해 주세요.</p>
+                        <h4><i className="ph-fill ph-cell-tower" aria-hidden="true"></i> 휴대폰에서 서명하기</h4>
+                        <p>아래 QR 코드를 휴대폰으로 스캔해 서명해 주세요. (10분 유효)</p>
                         <img className="signature-qr" src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(mobileSignUrl)}`} alt="모바일 서명 QR 코드" />
                         <p className={signature ? 'signature-ready' : 'signature-waiting'}>
                           {signature ? '모바일 서명이 확인되었습니다.' : isPolling ? '모바일 서명을 기다리고 있습니다...' : '성명과 주민번호를 먼저 입력해 주세요.'}
                         </p>
+                        <button
+                          type="button"
+                          className="btn-clear"
+                          style={{ marginTop: '0.5rem' }}
+                          onClick={() => { setSignature(''); setSignToken(createSignToken()) }}
+                        >
+                          <i className="ph-bold ph-arrows-clockwise" aria-hidden="true"></i> QR 새로고침
+                        </button>
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div style={{ padding: '1rem', background: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', textAlign: 'center', color: '#64748B' }}>
-                    <i className="ph-bold ph-info" style={{ marginRight: '0.4rem', color: '#0F766E' }}></i>
-                    위 3가지 필수 서류 항목에 모두 동의하시면 전자서명란이 열립니다.
+                  <div style={{ padding: '1rem', background: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', textAlign: 'center', color: '#475569' }}>
+                    <i className="ph-bold ph-info" aria-hidden="true" style={{ marginRight: '0.4rem', color: '#0F766E' }}></i>
+                    {!allDocsViewed
+                      ? `미확인 서류 탭을 먼저 열어 확인해 주세요: ${unviewedDocLabels.join(', ')}`
+                      : '위 4가지 필수 동의 항목에 모두 체크하시면 전자서명란이 열립니다.'}
                   </div>
                 )}
               </section>
