@@ -37,6 +37,8 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [accessWarning, setAccessWarning] = useState('')
+  const [formError, setFormError] = useState('')
+  const [loadedFrames, setLoadedFrames] = useState({})
 
   const docTemplates = {
     resignation: '1RZL9NZKAOHarK2mlo0BI9dqljcN7jasJVZ-gtNUzSDk', // 사직서 (Docs ID)
@@ -75,6 +77,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
       ...prev,
       [id]: type === 'checkbox' ? checked : value
     }))
+    if (formError) setFormError('')
   }
 
   const selectDocTab = (type) => {
@@ -84,23 +87,36 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
 
   const handleConfirm = () => {
     const { empJob, empDept, empName, empBirth, resignDate, resignReason, checkCard, checkUniform, checkIrp } = formData
-    if (!empJob || !empDept || !empName || !empBirth || !resignDate || !resignReason) {
-      alert('정보를 모두 입력해 주세요!')
-      return
+    const requiredList = [
+      ['empJob', empJob, '직종을 입력해 주세요.'],
+      ['empDept', empDept, '소속 부서를 입력해 주세요.'],
+      ['empName', empName, '성명을 입력해 주세요.'],
+      ['empBirth', empBirth, '생년월일을 선택해 주세요.'],
+      ['resignDate', resignDate, '사직일을 선택해 주세요.'],
+      ['resignReason', resignReason, '사직 사유를 입력해 주세요.']
+    ]
+    for (const [id, val, msg] of requiredList) {
+      if (!String(val || '').trim()) {
+        setFormError(msg)
+        document.getElementById(id)?.focus()
+        return
+      }
     }
     if (!checkCard || !checkUniform || !checkIrp) {
-      alert('퇴사 전 확인 및 동의 사항에 체크해 주세요.')
+      setFormError('퇴사 전 확인 및 동의 사항 3가지에 모두 체크해 주세요.')
       return
     }
+    setFormError('')
     setIsConfirmed(true)
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!signature) {
-      alert('서명을 입력해 주세요.')
+      setFormError('하단 전자서명 영역에 서명을 입력해 주세요.')
       return
     }
+    setFormError('')
 
     setIsSubmitting(true)
     const payload = {
@@ -123,15 +139,14 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
       if (result.result === 'success') {
         if (result.accessStatus === 'failed') {
           setAccessWarning(result.accessMessage || '접근권한 대장 연결 실패')
-          alert(`퇴사 서류는 생성되었지만 접근권한 회수 연결에 실패했습니다. 담당자 확인이 필요합니다.\n${result.accessMessage || ''}`)
         }
         setIsSubmitted(true)
       } else {
-        alert('❌ 오류: ' + (result.message || '처리 중 에러 발생'))
+        setFormError(result.message || '처리 중 오류가 발생했습니다.')
       }
     } catch (error) {
       console.error('❌ 처리 중 오류 발생:', error)
-      alert(`❌ 서류 제출 처리 중 오류가 발생했습니다: ${error.message}`)
+      setFormError(`서류 제출 처리 중 오류가 발생했습니다: ${error.message}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -210,9 +225,21 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
 
             {activeDoc && (
               <div style={{ marginBottom: '1.5rem', backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <p style={{ color: '#B91C1C', fontWeight: '600', fontSize: '0.9rem', marginBottom: '0.5rem' }}>
-                  [서류 미리보기]
-                </p>
+                <div className="doc-preview-bar">
+                  <p style={{ color: '#B91C1C', fontWeight: '600', fontSize: '0.9rem', margin: 0 }}>
+                    [서류 미리보기]
+                  </p>
+                  {activeDoc !== 'access' && (
+                    <a
+                      href={`https://docs.google.com/document/d/${docTemplates[activeDoc]}/preview`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="doc-open-link"
+                    >
+                      <i className="ph-bold ph-arrow-square-out" aria-hidden="true" /> 크게 보기
+                    </a>
+                  )}
+                </div>
                 {activeDoc === 'access' ? (
                   <AccessRequestPreview
                     googleAppsScriptUrl={googleAppsScriptUrl}
@@ -223,10 +250,13 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                     effectiveDate={formData.resignDate}
                   />
                 ) : (
-                  <div style={{ overflow: 'hidden', borderRadius: '8px', backgroundColor: 'white', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
+                  <div className="iframe-loading-wrap">
+                    {!loadedFrames[activeDoc] && <p className="iframe-loading-hint" role="status">문서를 불러오는 중입니다...</p>}
                     <iframe
                       src={`https://docs.google.com/document/d/${docTemplates[activeDoc]}/preview`}
                       title="Document Preview"
+                      loading="lazy"
+                      onLoad={() => setLoadedFrames((p) => ({ ...p, [activeDoc]: true }))}
                       style={{ width: '100%', height: '450px', border: 'none', borderRadius: '8px' }}
                     />
                   </div>
@@ -237,21 +267,21 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
 
             <div className="form-group">
               <label htmlFor="empJob" style={{ color: '#B91C1C' }}>[직종 / Job Title]</label>
-              <input type="text" id="empJob" name="empJob" list="offJobList" value={formData.empJob} onChange={handleInputChange} required placeholder="예) 간호사, 물리치료사, 원무행정 등" />
+              <input type="text" id="empJob" name="empJob" list="offJobList" autoComplete="organization-title" enterKeyHint="next" value={formData.empJob} onChange={handleInputChange} required placeholder="예) 간호사, 물리치료사, 원무행정 등" />
               <datalist id="offJobList">
                 {OFFBOARDING_JOBS.map((j) => <option key={j} value={j} />)}
               </datalist>
             </div>
             <div className="form-group">
               <label htmlFor="empDept" style={{ color: '#B91C1C' }}>[소속 부서 / Department]</label>
-              <input type="text" id="empDept" name="empDept" list="offDeptList" value={formData.empDept} onChange={handleInputChange} required placeholder="예) 간호부, 원무과 등" />
+              <input type="text" id="empDept" name="empDept" list="offDeptList" autoComplete="organization" enterKeyHint="next" value={formData.empDept} onChange={handleInputChange} required placeholder="예) 간호부, 원무과 등" />
               <datalist id="offDeptList">
                 {OFFBOARDING_DEPTS.map((d) => <option key={d} value={d} />)}
               </datalist>
             </div>
             <div className="form-group">
               <label htmlFor="empName" style={{ color: '#B91C1C' }}>[성명 / Name]</label>
-              <input type="text" id="empName" name="empName" autoComplete="name" value={formData.empName} onChange={handleInputChange} required placeholder="예) 홍길동" />
+              <input type="text" id="empName" name="empName" autoComplete="name" enterKeyHint="next" value={formData.empName} onChange={handleInputChange} required placeholder="예) 홍길동" />
             </div>
             <div className="form-group">
               <label htmlFor="empBirth" style={{ color: '#B91C1C' }}>[생년월일 / Date of Birth]</label>
@@ -308,6 +338,12 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                 <span>퇴직연금 수령을 위한 개인 IRP 계좌 사본 제출(총무팀) 완료</span>
               </label>
             </div>
+
+            {formError && (
+              <p className="form-submit-error" role="alert">
+                <i className="ph-bold ph-warning-circle" aria-hidden="true"></i> {formError}
+              </p>
+            )}
 
             {allDocsViewed && !isConfirmed && (
               <div style={{ marginTop: '1.5rem', textAlign: 'center' }}>
@@ -398,12 +434,12 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
 
                 <button
                   type="submit"
-                  disabled={isSubmitting || !signature}
+                  disabled={isSubmitting}
                   className="btn-primary"
                   style={{
                     marginTop: '1.5rem',
                     background: 'linear-gradient(135deg, #c2410c, #9a3412)',
-                    opacity: (isSubmitting || !signature) ? 0.7 : 1
+                    opacity: isSubmitting ? 0.7 : 1
                   }}
                 >
                   <i className={isSubmitting ? 'ph-bold ph-circle-notch' : 'ph-bold ph-paper-plane-tilt'}></i> {isSubmitting ? '제출 처리 중...' : '서명 제출 완료'}

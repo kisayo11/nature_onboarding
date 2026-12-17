@@ -74,11 +74,22 @@ const AccessRequestPreview = ({ googleAppsScriptUrl, name, dept, job, requestTyp
 
       {data?.templateId && (
         <>
-          <p className="access-template-guide">아래 원본 양식을 기준으로 최종 요청서가 자동 작성됩니다.</p>
+          <div className="doc-preview-bar">
+            <p className="access-template-guide">아래 원본 양식을 기준으로 최종 요청서가 자동 작성됩니다.</p>
+            <a
+              href={`https://docs.google.com/document/d/${data.templateId}/preview`}
+              target="_blank"
+              rel="noreferrer"
+              className="doc-open-link"
+            >
+              <i className="ph-bold ph-arrow-square-out" aria-hidden="true" /> 크게 보기
+            </a>
+          </div>
           <div className="access-template-frame">
             <iframe
               src={`https://docs.google.com/document/d/${data.templateId}/preview`}
               title={`접근권한 ${requestType}요청서 미리보기`}
+              loading="lazy"
             />
           </div>
         </>

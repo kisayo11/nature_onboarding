@@ -1,11 +1,19 @@
-import React, { useState, useEffect } from 'react'
-import OffboardingForm from './components/OffboardingForm'
-import MobileSignView from './components/MobileSignView'
+import React, { Suspense, lazy, useState, useEffect } from 'react'
 import OjtGuideModal, { OjtGuideSection } from './components/OjtGuideModal'
-import RegistrationForm from './components/RegistrationForm'
-import AccessSignatureView from './components/AccessSignatureView'
-import ReviewPortal from './components/ReviewPortal'
 import { GOOGLE_APPS_SCRIPT_URL } from './config/api'
+
+const OffboardingForm = lazy(() => import('./components/OffboardingForm'))
+const MobileSignView = lazy(() => import('./components/MobileSignView'))
+const RegistrationForm = lazy(() => import('./components/RegistrationForm'))
+const AccessSignatureView = lazy(() => import('./components/AccessSignatureView'))
+const ReviewPortal = lazy(() => import('./components/ReviewPortal'))
+
+const ViewFallback = () => (
+  <div className="view-loading-fallback" role="status" aria-live="polite">
+    <span className="submission-spinner" aria-hidden="true" />
+    <span>화면을 불러오는 중입니다...</span>
+  </div>
+)
 
 const App = () => {
   const [mode, setMode] = useState('onboarding') // 'onboarding', 'offboarding', 'access'
@@ -71,24 +79,44 @@ const App = () => {
   }
 
   if (view === 'mobile-sign') {
-    return <MobileSignView googleAppsScriptUrl={googleAppsScriptUrl} />
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <MobileSignView googleAppsScriptUrl={googleAppsScriptUrl} />
+      </Suspense>
+    )
   }
 
   if (view === 'register') {
-    return <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
+      </Suspense>
+    )
   }
 
   if (view === 'access-signature') {
-    return <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} />
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} />
+      </Suspense>
+    )
   }
 
   if (view === 'review') {
-    return <ReviewPortal />
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <ReviewPortal />
+      </Suspense>
+    )
   }
 
   if (view === 'self-service') {
     if (mode === 'onboarding') {
-      return <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
+      return (
+        <Suspense fallback={<ViewFallback />}>
+          <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
+        </Suspense>
+      )
     }
     return (
       <div>
@@ -100,7 +128,9 @@ const App = () => {
           <p>모바일 서명 및 제출을 위한 비대면 작성 페이지입니다.</p>
         </header>
         <main style={{ padding: '1rem', maxWidth: '600px', margin: '0 auto' }}>
-          <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} selfService={true} />
+          <Suspense fallback={<ViewFallback />}>
+            <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} selfService={true} />
+          </Suspense>
         </main>
       </div>
     )
@@ -302,9 +332,13 @@ const App = () => {
           </>
         ) : mode === 'offboarding' ? (
           /* Offboarding (Only Form is shown for clean Offboarding flow) */
-          <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} />
+          <Suspense fallback={<ViewFallback />}>
+            <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} />
+          </Suspense>
         ) : (
-          <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} embedded={true} />
+          <Suspense fallback={<ViewFallback />}>
+            <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} embedded={true} />
+          </Suspense>
         )}
       </main>
 

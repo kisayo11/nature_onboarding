@@ -73,6 +73,7 @@ const ReviewPortal = () => {
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [queue, setQueue] = useState([])
   const [monthFilter, setMonthFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
 
   const loadWorkspace = async (activePin) => {
@@ -141,14 +142,29 @@ const ReviewPortal = () => {
     return Array.from(months).sort().reverse()
   }, [rows])
 
+  const statusCounts = useMemo(() => {
+    let done = 0
+    let missing = 0
+    let other = 0
+    rows.forEach((row) => {
+      if (row.status === '발급완료') done++
+      else if (row.status === '서명누락') missing++
+      else other++
+    })
+    return { all: rows.length, done, missing, other }
+  }, [rows])
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return rows.filter((row) => {
       if (monthFilter && String(row.effectiveDate || '').slice(0, 7) !== monthFilter) return false
+      if (statusFilter === 'done' && row.status !== '발급완료') return false
+      if (statusFilter === 'missing' && row.status !== '서명누락') return false
+      if (statusFilter === 'other' && (row.status === '발급완료' || row.status === '서명누락')) return false
       if (q && !`${row.name} ${row.dept} ${row.job}`.toLowerCase().includes(q)) return false
       return true
     })
-  }, [rows, monthFilter, searchQuery])
+  }, [rows, monthFilter, statusFilter, searchQuery])
 
   const handleLogout = () => {
     sessionStorage.removeItem(SESSION_PIN_KEY)
@@ -431,6 +447,7 @@ const ReviewPortal = () => {
               <button
                 key={t}
                 type="button"
+                aria-pressed={draft.type === t}
                 className={`review-type-btn ${draft.type === t ? 'active' : ''}`}
                 onClick={() => handleTypeChange(t)}
               >
@@ -581,55 +598,79 @@ const ReviewPortal = () => {
 
         <section className="step-card visible review-card">
           <div className="review-list-header">
-            <h2>
+            <h2 id="review-table-heading">
               2. 발급 현황 ({filteredRows.length}건
-              {monthFilter || searchQuery.trim() ? ` / 조회 ${rows.length}건` : ''}
+              {monthFilter || statusFilter !== 'all' || searchQuery.trim() ? ` / 조회 ${rows.length}건` : ''}
               {totalRows > rows.length ? ` · 최근 ${rows.length}건만 표시 / 전체 ${totalRows}건` : ''})
             </h2>
             {pendingCount > 0 && (
               <button type="button" className="btn-primary" onClick={handleRetryPending} disabled={busy} style={{ padding: '0.55rem 1rem', fontSize: '0.9rem' }}>
-                <i className="ph-bold ph-play" /> 미완료·서명누락 {pendingCount}건 다시 발급
+                <i className="ph-bold ph-play" aria-hidden="true" /> 미완료·서명누락 {pendingCount}건 다시 발급
               </button>
             )}
           </div>
 
-          <div className="review-filters">
-            <select
-              aria-label="월별 필터"
-              value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-            >
-              <option value="">전체 월</option>
-              {monthOptions.map((m) => (
-                <option key={m} value={m}>{m}</option>
+          <search className="review-search-area" aria-label="발급 현황 필터 및 검색">
+            <div className="review-status-chips" role="group" aria-label="상태 필터">
+              {[
+                ['all', `전체 (${statusCounts.all})`],
+                ['done', `완료 (${statusCounts.done})`],
+                ['missing', `서명누락 (${statusCounts.missing})`],
+                ...(statusCounts.other > 0 ? [['other', `기타/대기 (${statusCounts.other})`]] : [])
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={statusFilter === key}
+                  className={`review-status-chip ${statusFilter === key ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(key)}
+                >
+                  {label}
+                </button>
               ))}
-            </select>
-            <input
-              type="search"
-              aria-label="이름 또는 부서 검색"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="이름·부서·직종 검색"
-            />
-          </div>
+            </div>
+            <div className="review-filters">
+              <select
+                aria-label="월별 필터"
+                value={monthFilter}
+                onChange={(e) => setMonthFilter(e.target.value)}
+              >
+                <option value="">전체 월</option>
+                {monthOptions.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+              <input
+                type="search"
+                aria-label="이름 또는 부서 검색"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="이름·부서·직종 검색"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                enterKeyHint="search"
+              />
+            </div>
+          </search>
 
-          <div className="review-table-wrap">
+          <div className="review-table-wrap" tabIndex={0} role="region" aria-labelledby="review-table-heading">
             <table className="review-table">
               <thead>
                 <tr>
-                  <th>구분</th>
-                  <th>이름 / 부서</th>
-                  <th>기준일</th>
-                  <th>상태</th>
-                  <th>서류 (PDF / 편집용 원본)</th>
-                  <th>비고</th>
-                  <th>관리</th>
+                  <th scope="col">이름 / 부서</th>
+                  <th scope="col">구분</th>
+                  <th scope="col">기준일</th>
+                  <th scope="col">상태</th>
+                  <th scope="col">서류 (PDF / 편집용 원본)</th>
+                  <th scope="col">비고</th>
+                  <th scope="col">관리</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
+                    <td colSpan={7} className="review-empty-cell" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                       {rows.length === 0
                         ? '아직 발급 기록이 없습니다. 위에서 대상자를 입력하고 서류 만들기를 눌러 주세요.'
                         : '선택한 조건에 맞는 발급 기록이 없습니다.'}
@@ -637,25 +678,25 @@ const ReviewPortal = () => {
                   </tr>
                 ) : filteredRows.map((row) => (
                   <tr key={row.rowNumber} className={row.status === '서명누락' ? 'is-missing' : ''}>
-                    <td><strong>{row.type}</strong></td>
-                    <td>
+                    <th scope="row" className="review-row-head">
                       <div><strong>{row.name}</strong></div>
                       <small>{row.dept}{row.job ? ` · ${row.job}` : ''}</small>
-                    </td>
-                    <td>{row.effectiveDate}</td>
-                    <td>
+                    </th>
+                    <td data-label="구분"><strong>{row.type}</strong></td>
+                    <td data-label="기준일">{row.effectiveDate}</td>
+                    <td data-label="상태">
                       <span className={`review-badge ${row.status === '발급완료' ? 'done' : row.status === '서명누락' ? 'missing' : 'warn'}`}>
                         {row.status || '대기'}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="서류">
                       {row.status === '서명누락' && row.signatureLink ? (
                         <button
                           type="button"
                           className="review-copy-btn"
                           onClick={() => handleCopySignLink(row.signatureLink, row.rowNumber)}
                         >
-                          <i className="ph-bold ph-copy" /> {copiedRow === row.rowNumber ? '복사됨!' : '서명 링크 복사'}
+                          <i className="ph-bold ph-copy" aria-hidden="true" /> {copiedRow === row.rowNumber ? '복사됨!' : '서명 링크 복사'}
                         </button>
                       ) : (
                         <div className="review-doc-chips">
@@ -665,8 +706,8 @@ const ReviewPortal = () => {
                         </div>
                       )}
                     </td>
-                    <td><small>{row.note}</small></td>
-                    <td>
+                    <td data-label="비고"><small>{row.note}</small></td>
+                    <td data-label="관리">
                       <div className="review-row-actions">
                         {row.status === '발급완료' && (
                           <button

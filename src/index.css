@@ -1290,34 +1290,33 @@ body {
     background: linear-gradient(135deg, #0D9488, #14B8A6);
 }
 
-.ojt-modal-backdrop {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100vw;
-    height: 100vh;
-    background: rgba(15, 23, 42, 0.65);
-    backdrop-filter: blur(6px);
-    z-index: 9999;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    box-sizing: border-box;
-    animation: fadeIn 0.2s ease-out;
-}
-
-.ojt-modal-content {
+dialog.ojt-dialog {
+    margin: auto;
+    padding: 0;
+    border: none;
     background: #ffffff;
     border-radius: 20px;
-    width: 100%;
-    max-width: 780px;
-    max-height: 90vh;
-    display: flex;
-    flex-direction: column;
+    width: min(780px, calc(100vw - 2rem));
+    max-height: 90dvh;
     box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
     overflow: hidden;
+}
+
+dialog.ojt-dialog[open] {
+    display: flex;
+    flex-direction: column;
     animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+dialog.ojt-dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog.ojt-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.65);
+    backdrop-filter: blur(6px);
+    overflow: hidden;
+    overscroll-behavior: contain;
 }
 
 .ojt-modal-header {
@@ -1341,6 +1340,7 @@ body {
     margin-bottom: 0.4rem;
 }
 
+.ojt-title-area h1,
 .ojt-title-area h2 {
     font-size: 1.35rem;
     font-weight: 800;
@@ -2229,17 +2229,30 @@ body {
 }
 
 .review-table-wrap {
-    overflow-x: auto;
+    overflow: auto;
+    max-block-size: min(620px, 75vh);
+    container-type: inline-size;
     border-radius: 12px;
     border: 1px solid #E2E8F0;
     background: #FFFFFF;
 }
 
+.review-table-wrap:focus-visible {
+    outline: 3px solid #0F766E;
+    outline-offset: 2px;
+}
+
 .review-table {
     width: 100%;
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
     font-size: 0.9rem;
-    min-width: 680px;
+}
+
+.review-table thead {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
 }
 
 .review-table th,
@@ -2250,14 +2263,71 @@ body {
     vertical-align: middle;
 }
 
-.review-table th {
+.review-table thead th {
     background: #F1F5F9;
     color: #334155;
     font-weight: 700;
 }
 
+.review-row-head {
+    font-weight: 500;
+    background: #FFFFFF;
+}
+
+.review-table tr.is-missing th,
 .review-table tr.is-missing td {
     background: #FEF2F2;
+}
+
+@container (width < 640px) {
+    .review-table,
+    .review-table thead,
+    .review-table tbody,
+    .review-table tr,
+    .review-table th,
+    .review-table td {
+        display: block;
+    }
+
+    .review-table thead {
+        display: none;
+    }
+
+    .review-table tr {
+        margin: 0.75rem;
+        border: 1px solid #CBD5E1;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #FFFFFF;
+    }
+
+    .review-table tr.is-missing {
+        border-color: #FCA5A5;
+    }
+
+    .review-row-head {
+        background: #F8FAFC;
+        border-bottom: 1px solid #E2E8F0;
+    }
+
+    .review-table td {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.75rem;
+        padding: 0.55rem 0.75rem;
+    }
+
+    .review-table td[data-label]::before {
+        content: attr(data-label);
+        font-weight: 700;
+        color: #475569;
+        flex-shrink: 0;
+    }
+
+    .review-table td.review-empty-cell {
+        display: block;
+    }
 }
 
 .review-badge {
@@ -2343,4 +2413,141 @@ body {
 .review-filters input {
     flex: 1;
     min-width: 180px;
+}
+
+.review-search-area {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    margin-bottom: 0.9rem;
+}
+
+.review-search-area .review-filters {
+    margin-bottom: 0;
+}
+
+.review-status-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.review-status-chip {
+    border: 1px solid #CBD5E1;
+    background: #F8FAFC;
+    color: #334155;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.review-status-chip.active {
+    background: #0F766E;
+    border-color: #0F766E;
+    color: #FFFFFF;
+}
+
+/* Modern Web Guidance: Inline validation, draft restore, doc preview bar & lazy fallback */
+.wizard-step-item {
+    background: transparent;
+    border: none;
+    font-family: inherit;
+}
+
+.register-form :is(input, select, textarea):user-invalid,
+.register-form :is(input, select, textarea)[aria-invalid="true"] {
+    border-color: #BE123C;
+    background-color: #FFF1F2;
+}
+
+.register-form :is(input, select, textarea):user-valid {
+    border-color: #0F766E;
+}
+
+.field-error-msg {
+    margin: 0.35rem 0 0;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #BE123C;
+}
+
+.form-submit-error {
+    margin: 1rem 0 0;
+    padding: 0.8rem 1rem;
+    border-radius: 10px;
+    background: #FFF1F2;
+    border: 1px solid #FDA4AF;
+    color: #9F1239;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+
+.draft-restore-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+    padding: 0.7rem 1rem;
+    border-radius: 10px;
+    background: #F0FDFA;
+    border: 1px solid #99F6E4;
+    color: #0F766E;
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.doc-preview-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+}
+
+.doc-open-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #0F766E;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.doc-open-link:hover {
+    text-decoration: underline;
+}
+
+.iframe-loading-wrap {
+    overflow: hidden;
+    border-radius: 8px;
+    background: #FFFFFF;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+}
+
+.iframe-loading-hint {
+    margin: 0;
+    padding: 0.65rem 1rem;
+    font-size: 0.84rem;
+    color: #475569;
+    background: #F8FAFC;
+    border-bottom: 1px solid #E2E8F0;
+}
+
+.view-loading-fallback {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    min-height: 45vh;
+    color: #475569;
+    font-weight: 600;
 }

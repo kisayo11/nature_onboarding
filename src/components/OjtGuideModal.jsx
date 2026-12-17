@@ -1,43 +1,103 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 
-// OJT 메인 콘텐츠 컴포넌트 (구글 시트 100% 동적 연동)
+const OJT_CACHE_KEY = 'nature_ojt_cache_v1'
+const OJT_CACHE_TTL_MS = 5 * 60 * 1000
+let memoryOjtCache = null
+let inflightOjtRequest = null
+
+function readCachedOjt() {
+  if (memoryOjtCache) return memoryOjtCache
+  try {
+    const raw = sessionStorage.getItem(OJT_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (parsed && parsed.data) {
+      memoryOjtCache = parsed
+      return parsed
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function writeCachedOjt(data) {
+  const entry = { data, fetchedAt: Date.now() }
+  memoryOjtCache = entry
+  try {
+    sessionStorage.setItem(OJT_CACHE_KEY, JSON.stringify(entry))
+  } catch {
+    // sessionStorage quota errors are non-fatal
+  }
+}
+
+function fetchOjtShared(googleAppsScriptUrl) {
+  if (inflightOjtRequest) return inflightOjtRequest
+  inflightOjtRequest = fetch(`${googleAppsScriptUrl}?action=getOjtData`)
+    .then((res) => res.json())
+    .then((payload) => {
+      if (payload && payload.result === 'success' && payload.data) {
+        writeCachedOjt(payload.data)
+        return payload.data
+      }
+      throw new Error('OJT 데이터를 불러오지 못했습니다.')
+    })
+    .finally(() => {
+      inflightOjtRequest = null
+    })
+  return inflightOjtRequest
+}
+
+// OJT 메인 콘텐츠 컴포넌트 (구글 시트 동적 연동 + Stale-While-Revalidate 공유 캐시)
 export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
+  const cached = readCachedOjt()
   const [activeTab, setActiveTab] = useState('contacts')
   const [searchTerm, setSearchTerm] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [isLiveSheet, setIsLiveSheet] = useState(false)
+  const [loading, setLoading] = useState(!cached)
+  const [isLiveSheet, setIsLiveSheet] = useState(Boolean(cached))
   const [loadError, setLoadError] = useState('')
 
-  const [contacts, setContacts] = useState([])
-  const [floors, setFloors] = useState([])
-  const [tools, setTools] = useState([])
-  const [welfare, setWelfare] = useState([])
+  const [contacts, setContacts] = useState(() => cached?.data?.contacts || [])
+  const [floors, setFloors] = useState(() => cached?.data?.floors || [])
+  const [tools, setTools] = useState(() => cached?.data?.tools || [])
+  const [welfare, setWelfare] = useState(() => cached?.data?.welfare || [])
 
-  // 구글 시트 동적 데이터 fetching
   useEffect(() => {
-    if (!googleAppsScriptUrl) return
+    if (!googleAppsScriptUrl) return undefined
+    let active = true
+    const existing = readCachedOjt()
+    const isFresh = existing && (Date.now() - existing.fetchedAt < OJT_CACHE_TTL_MS)
+    if (existing) {
+      setContacts(existing.data.contacts || [])
+      setFloors(existing.data.floors || [])
+      setTools(existing.data.tools || [])
+      setWelfare(existing.data.welfare || [])
+      setIsLiveSheet(true)
+      setLoading(false)
+      if (isFresh) return undefined
+    } else {
+      setLoading(true)
+    }
 
-    setLoading(true)
     setLoadError('')
-    fetch(`${googleAppsScriptUrl}?action=getOjtData`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data && data.result === 'success' && data.data) {
-          const sheetData = data.data
-          setContacts(sheetData.contacts || [])
-          setFloors(sheetData.floors || [])
-          setTools(sheetData.tools || [])
-          setWelfare(sheetData.welfare || [])
-          setIsLiveSheet(true)
-        } else {
-          setLoadError('OJT 데이터를 불러오지 못했습니다.')
-        }
+    fetchOjtShared(googleAppsScriptUrl)
+      .then((sheetData) => {
+        if (!active) return
+        setContacts(sheetData.contacts || [])
+        setFloors(sheetData.floors || [])
+        setTools(sheetData.tools || [])
+        setWelfare(sheetData.welfare || [])
+        setIsLiveSheet(true)
       })
       .catch((err) => {
         console.error('OJT 구글 시트 연동 오류:', err)
-        setLoadError('OJT 데이터를 불러오는 중 네트워크 오류가 발생했습니다.')
+        if (active && !existing) setLoadError('OJT 데이터를 불러오는 중 네트워크 오류가 발생했습니다.')
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => { active = false }
   }, [googleAppsScriptUrl])
 
   const normalizedQuery = searchTerm.trim().toLowerCase()
@@ -52,71 +112,84 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
 
   return (
     <div className="ojt-inner-wrapper">
-      {/* Dynamic Status Indicator */}
       <div className="ojt-sync-bar">
         <span className={`sync-status ${isLiveSheet ? 'live' : 'default'}`}>
-          <i className={`ph-fill ${isLiveSheet ? 'ph-check-circle' : 'ph-cloud'}`}></i>
+          <i className={`ph-fill ${isLiveSheet ? 'ph-check-circle' : 'ph-cloud'}`} aria-hidden="true"></i>
           {isLiveSheet ? '구글 시트 연동 완료 (실시간 동기화)' : '스프레드시트 연동 준비됨'}
         </span>
-        {loading && <span className="sync-loading">데이터 불러오는 중...</span>}
+        {loading && <span className="sync-loading" role="status">데이터 불러오는 중...</span>}
       </div>
 
-      {/* Tabs */}
-      <div className="ojt-nav-tabs">
+      <div className="ojt-nav-tabs" role="tablist" aria-label="OJT 안내 항목">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'contacts'}
           className={`ojt-tab ${activeTab === 'contacts' ? 'active' : ''}`}
           onClick={() => setActiveTab('contacts')}
         >
-          <i className="ph-fill ph-phone-call"></i> 내선번호 & 담당자 ({contacts.length})
+          <i className="ph-fill ph-phone-call" aria-hidden="true"></i> 내선번호 &amp; 담당자 ({contacts.length})
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'floors'}
           className={`ojt-tab ${activeTab === 'floors' ? 'active' : ''}`}
           onClick={() => setActiveTab('floors')}
         >
-          <i className="ph-fill ph-buildings"></i> 층별 주요 시설 ({floors.length})
+          <i className="ph-fill ph-buildings" aria-hidden="true"></i> 층별 주요 시설 ({floors.length})
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'tools'}
           className={`ojt-tab ${activeTab === 'tools' ? 'active' : ''}`}
           onClick={() => setActiveTab('tools')}
         >
-          <i className="ph-fill ph-desktop-tower"></i> 업무 협업 도구
+          <i className="ph-fill ph-desktop-tower" aria-hidden="true"></i> 업무 협업 도구
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'welfare'}
           className={`ojt-tab ${activeTab === 'welfare' ? 'active' : ''}`}
           onClick={() => setActiveTab('welfare')}
         >
-          <i className="ph-fill ph-gift"></i> 복리후생 & 꿀팁
+          <i className="ph-fill ph-gift" aria-hidden="true"></i> 복리후생 &amp; 꿀팁
         </button>
       </div>
 
-      {/* Content Area */}
       <div className="ojt-content-body">
-        {/* Tab 1: 내선번호 */}
         {activeTab === 'contacts' && (
           <div className="ojt-tab-pane">
-            <div className="ojt-search-box">
-              <i className="ph-bold ph-magnifying-glass"></i>
+            <search className="ojt-search-box">
+              <i className="ph-bold ph-magnifying-glass" aria-hidden="true"></i>
               <input
-                type="text"
+                type="search"
+                aria-label="내선번호 및 담당자 검색"
                 placeholder="부서, 담당자 이름, 내선번호 빠른 검색 (예: 원무, 905)"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                enterKeyHint="search"
               />
               {searchTerm && (
-                <button className="search-clear-btn" onClick={() => setSearchTerm('')}>
+                <button type="button" className="search-clear-btn" onClick={() => setSearchTerm('')}>
                   초기화
                 </button>
               )}
-            </div>
+            </search>
 
             <div className="contact-grid">
               {filteredContacts.length > 0 ? (
                 filteredContacts.map((contact, idx) => (
-                  <div className="contact-card" key={idx}>
+                  <div className="contact-card" key={`${contact.dept}-${contact.name}-${idx}`}>
                     <div className="contact-role-row">
                       <span className="contact-dept-tag">{contact.dept}</span>
                       <span className="contact-ext">
-                        <i className="ph-fill ph-phone"></i> <strong>내선 {contact.ext}</strong>
+                        <i className="ph-fill ph-phone" aria-hidden="true"></i> <strong>내선 {contact.ext}</strong>
                       </span>
                     </div>
                     <h4 className="contact-name">{contact.name}</h4>
@@ -124,7 +197,7 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
                   </div>
                 ))
               ) : (
-                <div className="no-result">
+                <div className="no-result" role="status">
                   <i className="ph-bold ph-warning-circle" aria-hidden="true"></i>
                   <p>{loadError || (loading ? '내선번호를 불러오는 중입니다...' : '검색 결과가 없습니다.')}</p>
                 </div>
@@ -133,12 +206,11 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
           </div>
         )}
 
-        {/* Tab 2: 층별 안내 */}
         {activeTab === 'floors' && (
           <div className="ojt-tab-pane">
             <div className="floor-list">
               {floors.map((item, idx) => (
-                <div className="floor-card" key={idx}>
+                <div className="floor-card" key={`${item.floor}-${idx}`}>
                   <div className="floor-badge">{item.floor}</div>
                   <div className="floor-detail">
                     <h4>{item.title}</h4>
@@ -150,14 +222,13 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
           </div>
         )}
 
-        {/* Tab 3: 업무 협업 도구 */}
         {activeTab === 'tools' && (
           <div className="ojt-tab-pane">
             <div className="tools-grid">
               {tools.map((tool, idx) => (
-                <div className="tool-card" key={idx}>
+                <div className="tool-card" key={`${tool.name}-${idx}`}>
                   <div className="tool-icon-wrap">
-                    <i className={`ph-fill ${tool.icon || 'ph-desktop'}`}></i>
+                    <i className={`ph-fill ${tool.icon || 'ph-desktop'}`} aria-hidden="true"></i>
                   </div>
                   <div className="tool-info">
                     <div className="tool-header">
@@ -172,7 +243,7 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
                         rel="noreferrer"
                         className="tool-link-btn"
                       >
-                        접속 페이지 열기 <i className="ph-bold ph-arrow-square-out"></i>
+                        접속 페이지 열기 <i className="ph-bold ph-arrow-square-out" aria-hidden="true"></i>
                       </a>
                     ) : (
                       <span className="tool-note">※ 사내 PC 내부 프로그램 실행</span>
@@ -184,14 +255,13 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
           </div>
         )}
 
-        {/* Tab 4: 복리후생 & 꿀팁 */}
         {activeTab === 'welfare' && (
           <div className="ojt-tab-pane">
             <div className="welfare-grid">
               {welfare.map((item, idx) => (
-                <div className="welfare-card" key={idx}>
+                <div className="welfare-card" key={`${item.title}-${idx}`}>
                   <div className="welfare-icon" style={{ background: '#EFF6FF', color: '#2563EB' }}>
-                    <i className={`ph-fill ${item.icon || 'ph-gift'}`}></i>
+                    <i className={`ph-fill ${item.icon || 'ph-gift'}`} aria-hidden="true"></i>
                   </div>
                   <div className="welfare-content">
                     <h4>{item.title}</h4>
@@ -207,7 +277,6 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
   )
 }
 
-// 상단 고정 아코디언 섹션 컴포넌트
 export const OjtGuideSection = ({ googleAppsScriptUrl, defaultOpen = false }) => {
   const [isExpanded, setIsExpanded] = useState(defaultOpen)
 
@@ -242,54 +311,73 @@ export const OjtGuideSection = ({ googleAppsScriptUrl, defaultOpen = false }) =>
   )
 }
 
-// 팝업 모달 컴포넌트
+// 네이티브 <dialog> 모달 (포커스 트랩, Esc/모바일 뒤로가기, 포커스 복귀, light-dismiss 폴백 포함)
 const OjtGuideModal = ({ isOpen, onClose, googleAppsScriptUrl }) => {
-  useEffect(() => {
-    if (!isOpen) return undefined
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose])
+  const dialogRef = useRef(null)
 
-  if (!isOpen) return null
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (isOpen && !dialog.open) {
+      dialog.showModal()
+    } else if (!isOpen && dialog.open) {
+      dialog.close()
+    }
+  }, [isOpen])
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return undefined
+
+    // Safari 등 closedby="any" 미지원 브라우저용 바깥 클릭 닫기 폴백 (드래그 선택 오작동 방지)
+    let pressedOutside = false
+    const isOutside = (e) => {
+      const r = dialog.getBoundingClientRect()
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+    }
+    const onPointerDown = (e) => { pressedOutside = isOutside(e) }
+    const onPointerUp = (e) => { if (pressedOutside && isOutside(e) && dialog.open) dialog.close() }
+    dialog.addEventListener('pointerdown', onPointerDown)
+    dialog.addEventListener('pointerup', onPointerUp)
+    return () => {
+      dialog.removeEventListener('pointerdown', onPointerDown)
+      dialog.removeEventListener('pointerup', onPointerUp)
+    }
+  }, [])
 
   return (
-    <div className="ojt-modal-backdrop" onClick={onClose}>
-      <div
-        className="ojt-modal-content"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ojt-modal-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="ojt-modal-header">
-          <div className="ojt-title-area">
-            <span className="ojt-badge">DYNAMIC OJT GUIDE</span>
-            <h2 id="ojt-modal-title">네이처요양병원 신규직원 퀵 가이드 📖</h2>
-          </div>
-          <button type="button" className="ojt-close-btn" onClick={onClose} aria-label="닫기">
-            <i className="ph-bold ph-x" aria-hidden="true"></i>
-          </button>
+    <dialog
+      ref={dialogRef}
+      className="ojt-dialog"
+      aria-labelledby="ojt-modal-title"
+      closedby="any"
+      onClose={onClose}
+    >
+      <div className="ojt-modal-header">
+        <div className="ojt-title-area">
+          <span className="ojt-badge">DYNAMIC OJT GUIDE</span>
+          <h1 id="ojt-modal-title">네이처요양병원 신규직원 퀵 가이드 📖</h1>
         </div>
-
-        <div className="ojt-modal-body">
-          <OjtGuideContent googleAppsScriptUrl={googleAppsScriptUrl} />
-        </div>
-
-        <div className="ojt-modal-footer">
-          <a
-            href="https://canva.link/g8bugzxr009205c"
-            target="_blank"
-            rel="noreferrer"
-            className="canva-original-btn"
-          >
-            <i className="ph-bold ph-presentation-chart"></i> Canva 원본 OJT 슬라이드
-          </a>
-        </div>
+        <button type="button" className="ojt-close-btn" onClick={() => dialogRef.current?.close()} aria-label="닫기">
+          <i className="ph-bold ph-x" aria-hidden="true"></i>
+        </button>
       </div>
-    </div>
+
+      <div className="ojt-modal-body">
+        {isOpen && <OjtGuideContent googleAppsScriptUrl={googleAppsScriptUrl} />}
+      </div>
+
+      <div className="ojt-modal-footer">
+        <a
+          href="https://canva.link/g8bugzxr009205c"
+          target="_blank"
+          rel="noreferrer"
+          className="canva-original-btn"
+        >
+          <i className="ph-bold ph-presentation-chart" aria-hidden="true"></i> Canva 원본 OJT 슬라이드
+        </a>
+      </div>
+    </dialog>
   )
 }
 
