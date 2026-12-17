@@ -6,6 +6,7 @@ import {
   submitReviewItems,
   syncReviewRowPdf
 } from '../services/apiClient'
+import NatureLogo from './NatureLogo'
 import SubmissionProgress from './SubmissionProgress'
 
 const SESSION_PIN_KEY = 'nature_review_pin'
@@ -390,14 +391,14 @@ const ReviewPortal = () => {
   if (!pin) {
     return (
       <main className="review-login-wrap">
-        <form className="step-card visible review-login-card" onSubmit={handleLogin}>
-          <div className="hospital-logo-wrap" style={{ margin: '0 auto 1rem' }}>
-            <i className="ph-fill ph-folder-user" />
+        <form className="step-card review-login-card" onSubmit={handleLogin}>
+          <div className="header-brand-row">
+            <NatureLogo size={42} />
           </div>
           <h1>심사팀 서류 발급</h1>
           <p className="step-desc">월별 입·퇴사·부서변경 서류를 한 번에 발급하고 시트로 관리합니다.</p>
           <input type="text" name="username" autoComplete="username" defaultValue="review-team" hidden readOnly />
-          <div className="form-group" style={{ marginTop: '1.5rem', textAlign: 'left' }}>
+          <div className="form-group" style={{ marginTop: '1.25rem', textAlign: 'start' }}>
             <label htmlFor="review-pin">접속 PIN</label>
             <input
               id="review-pin"
@@ -412,7 +413,7 @@ const ReviewPortal = () => {
             />
           </div>
           {authError && <p className="review-error" role="alert">{authError}</p>}
-          <button type="submit" className="btn-primary" disabled={loading} style={{ width: '100%', justifyContent: 'center' }}>
+          <button type="submit" className="btn-primary" disabled={loading}>
             {loading ? '확인 중...' : '열기'}
           </button>
         </form>
@@ -422,32 +423,38 @@ const ReviewPortal = () => {
 
   return (
     <>
+      <a href="#review-main" className="skip-link visually-hidden">본문으로 바로가기</a>
       {busy && <SubmissionProgress />}
-      <header className="header review-header">
-        <h1>심사팀 입·퇴사 서류 발급</h1>
-        <p>대상자를 선택하고 버튼 한 번만 누르면 개인별 PDF·편집용 원본과 시트 링크가 자동 완성됩니다.</p>
-        <div className="review-top-links">
-          {sheetUrl && (
-            <a href={sheetUrl} target="_blank" rel="noreferrer" className="btn-secondary">
-              <i className="ph-bold ph-table" /> 발급대장 시트 열기
-            </a>
-          )}
-          {folderUrl && (
-            <a href={folderUrl} target="_blank" rel="noreferrer" className="btn-secondary">
-              <i className="ph-bold ph-folder-open" /> 월별 서류 폴더 열기
-            </a>
-          )}
-          <button type="button" className="btn-secondary" onClick={() => loadWorkspace(pin)} disabled={loading || busy}>
-            <i className="ph-bold ph-arrows-clockwise" /> 새로고침
-          </button>
-          <button type="button" className="btn-secondary" onClick={handleLogout} disabled={busy}>
-            <i className="ph-bold ph-lock-simple" /> 잠금
-          </button>
+      <header className="review-topbar">
+        <div className="review-topbar-inner">
+          <div className="review-topbar-title">
+            <NatureLogo variant="compact" size={34} />
+            <span className="review-topbar-divider" aria-hidden="true" />
+            <h1>심사팀 입·퇴사 서류 발급</h1>
+          </div>
+          <div className="review-top-links">
+            {sheetUrl && (
+              <a href={sheetUrl} target="_blank" rel="noreferrer" className="btn-secondary">
+                <i className="ph-bold ph-table" aria-hidden="true" /> 발급대장 시트
+              </a>
+            )}
+            {folderUrl && (
+              <a href={folderUrl} target="_blank" rel="noreferrer" className="btn-secondary">
+                <i className="ph-bold ph-folder-open" aria-hidden="true" /> 월별 폴더
+              </a>
+            )}
+            <button type="button" className="btn-secondary" onClick={() => loadWorkspace(pin)} disabled={loading || busy}>
+              <i className="ph-bold ph-arrows-clockwise" aria-hidden="true" /> 새로고침
+            </button>
+            <button type="button" className="btn-secondary" onClick={handleLogout} disabled={busy}>
+              <i className="ph-bold ph-lock-simple" aria-hidden="true" /> 잠금
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="review-page">
-        <section className="step-card visible review-card">
+      <main id="review-main" className="review-page" tabIndex={-1}>
+        <section className="step-card review-card">
           <h2>1. 대상자 입력 및 서류 만들기</h2>
           <div className="review-type-group" role="group" aria-label="요청 구분">
             {['입사', '퇴사', '변경'].map((t) => (
@@ -609,7 +616,7 @@ const ReviewPortal = () => {
           )}
         </section>
 
-        <section className="step-card visible review-card">
+        <section className="step-card review-card">
           <div className="review-list-header">
             <h2 id="review-table-heading">
               2. 발급 현황 ({filteredRows.length}건
@@ -617,7 +624,7 @@ const ReviewPortal = () => {
               {totalRows > rows.length ? ` · 최근 ${rows.length}건만 표시 / 전체 ${totalRows}건` : ''})
             </h2>
             {pendingCount > 0 && (
-              <button type="button" className="btn-primary" onClick={handleRetryPending} disabled={busy} style={{ padding: '0.55rem 1rem', fontSize: '0.9rem' }}>
+              <button type="button" className="btn-primary" onClick={handleRetryPending} disabled={busy}>
                 <i className="ph-bold ph-play" aria-hidden="true" /> 미완료·서명누락 {pendingCount}건 다시 발급
               </button>
             )}

@@ -151,12 +151,6 @@ const SignaturePad = ({ onSignatureChange }) => {
         ref={canvasRef}
         className="signature-pad"
         aria-label="전자서명 입력 영역"
-        style={{
-          border: '2px dashed rgba(16, 185, 129, 0.4)',
-          backgroundColor: '#ffffff',
-          transition: 'all 0.3s ease',
-          touchAction: 'none'
-        }}
         onPointerDown={startDrawing}
         onPointerMove={draw}
         onPointerUp={stopDrawing}

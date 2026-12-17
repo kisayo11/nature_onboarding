@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
+import NatureLogo from './NatureLogo'
 import SignaturePad from './SignaturePad'
 import { lookupAccessEmployee, submitAccessSignature } from '../services/apiClient'
 
-const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
+const AccessSignatureView = ({ embedded = false }) => {
   const [name, setName] = useState('')
   const [dept, setDept] = useState('')
   const [birth, setBirth] = useState('')
@@ -15,7 +16,7 @@ const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
   const handleLookup = async (event) => {
     event.preventDefault()
     if (!name.trim() || !dept.trim() || !/^\d{6}$/.test(birth)) {
-      setMessage('이름, 부서, 생년월일 6자리를 모두 입력해 주세요.')
+      setMessage('성명, 소속 부서, 생년월일 6자리를 모두 입력해 주세요.')
       return
     }
     setIsLoading(true)
@@ -70,39 +71,41 @@ const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
 
   if (isDone) {
     return (
-      <div style={{ textAlign: 'center', padding: '3rem 1.5rem', maxWidth: '520px', margin: '0 auto' }}>
-        <i className="ph-fill ph-check-circle" style={{ fontSize: '5rem', color: '#10B981', display: 'block', marginBottom: '1.5rem' }} />
-        <h2 style={{ marginBottom: '1rem' }}>접근권한 요청서 서명 등록 완료</h2>
-        <p style={{ color: 'var(--text-muted)', lineHeight: 1.6 }}>
-          서명이 안전하게 저장되었습니다. 담당자가 개인정보동의서 누락명단을 갱신하면 반영됩니다.
-        </p>
+      <div className={embedded ? '' : 'compact-page'}>
+        <section className="register-success">
+          <i className="ph-fill ph-check-circle" aria-hidden="true" />
+          <h2>접근권한 요청서 서명 등록 완료</h2>
+          <p>
+            서명이 안전하게 저장되었습니다. 담당자가 누락명단을 갱신하면 바로 반영됩니다.
+          </p>
+        </section>
       </div>
     )
   }
 
   return (
-    <div style={{ padding: embedded ? '0' : '1.5rem', maxWidth: '560px', margin: '0 auto' }}>
+    <div className={`compact-page ${embedded ? 'compact-page--embedded' : ''}`}>
       {!embedded && (
-        <header style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div className="hospital-logo-wrap" style={{ margin: '0 auto 1rem' }}>
-            <i className="ph-fill ph-signature" aria-hidden="true" />
+        <header className="compact-page-header">
+          <div className="header-brand-row">
+            <NatureLogo size={42} />
           </div>
-          <h1 style={{ fontSize: '1.8rem', marginBottom: '0.6rem' }}>접근권한 요청서 서명 등록</h1>
-          <p style={{ color: 'var(--text-muted)' }}>담당자 확인 아래 이름, 소속 부서, 생년월일 6자리를 입력해 주세요.</p>
+          <h1>접근권한 요청서 서명 등록</h1>
+          <p>담당자 확인 아래 성명, 소속 부서, 생년월일 6자리를 입력해 주세요.</p>
         </header>
       )}
 
-      <form onSubmit={handleLookup} className="step-card visible" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+      <form onSubmit={handleLookup} className="step-card">
         <div className="form-group">
-          <label htmlFor="access-name">이름</label>
-          <input id="access-name" name="name" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(employee)} autoComplete="off" />
+          <label htmlFor="access-name">성명 <span aria-hidden="true">*</span></label>
+          <input id="access-name" name="name" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(employee)} autoComplete="name" placeholder="예: 홍길동" />
         </div>
         <div className="form-group">
-          <label htmlFor="access-dept">부서</label>
-          <input id="access-dept" name="dept" value={dept} onChange={(event) => setDept(event.target.value)} disabled={Boolean(employee)} autoComplete="off" placeholder="예: 간호부, 원무과, 재활치료센터" />
+          <label htmlFor="access-dept">소속 부서 <span aria-hidden="true">*</span></label>
+          <input id="access-dept" name="dept" value={dept} onChange={(event) => setDept(event.target.value)} disabled={Boolean(employee)} autoComplete="organization" placeholder="예: 간호부, 원무과, 재활치료센터" />
         </div>
         <div className="form-group">
-          <label htmlFor="access-birth">생년월일 6자리</label>
+          <label htmlFor="access-birth">생년월일 6자리 <span aria-hidden="true">*</span></label>
           <input
             id="access-birth"
             name="birth"
@@ -116,27 +119,29 @@ const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
           />
         </div>
         {!employee && (
-          <button type="submit" className="btn-primary" disabled={isLoading} style={{ width: '100%' }}>
-            <i className="ph-bold ph-magnifying-glass" /> {isLoading ? '조회 중...' : '직원 조회'}
+          <button type="submit" className="btn-primary" disabled={isLoading}>
+            <i className="ph-bold ph-magnifying-glass" aria-hidden="true" /> {isLoading ? '조회 중...' : '직원 조회'}
           </button>
         )}
       </form>
 
       {message && (
-        <div role="alert" style={{ padding: '1rem', borderRadius: '10px', background: '#fff7ed', color: '#9a3412', marginBottom: '1rem' }}>
+        <div className="status-banner" role="alert">
           {message}
         </div>
       )}
 
       {employee && (
-        <section className="step-card visible" style={{ padding: '1.25rem' }}>
-          <p style={{ marginBottom: '1rem', color: '#047857', fontWeight: 700 }}>
+        <section className="step-card">
+          <p className="verified-emp-line">
             확인된 직원: {employee.name} / {employee.dept}
           </p>
           <SignaturePad onSignatureChange={(sig) => { setSignature(sig); if (sig) setMessage('') }} />
-          <button type="button" className="btn-primary" onClick={handleSubmit} disabled={isLoading} style={{ width: '100%', marginTop: '1.25rem' }}>
-            <i className="ph-bold ph-paper-plane-tilt" /> {isLoading ? '저장 중...' : '서명 등록'}
-          </button>
+          <div className="action-group">
+            <button type="button" className="btn-primary" onClick={handleSubmit} disabled={isLoading}>
+              <i className="ph-bold ph-paper-plane-tilt" aria-hidden="true" /> {isLoading ? '저장 중...' : '서명 등록'}
+            </button>
+          </div>
         </section>
       )}
     </div>

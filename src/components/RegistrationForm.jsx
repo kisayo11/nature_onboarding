@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { submitRegistration } from '../services/apiClient'
 import { DEPARTMENTS, DOC_TEMPLATES, JOBS } from '../config/constants'
+import NatureLogo from './NatureLogo'
 import PrivacyConsentDocument from './PrivacyConsentDocument'
 import SignaturePad from './SignaturePad'
 import MobileQrSignPanel from './MobileQrSignPanel'
@@ -297,8 +298,10 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
   return (
     <>
       {isSubmitting ? <SubmissionProgress /> : null}
-      <header className="header register-header">
-        <div className="hospital-logo-wrap"><i className="ph-fill ph-identification-card" aria-hidden="true"></i></div>
+      <header className="header">
+        <div className="header-brand-row">
+          <NatureLogo size={42} />
+        </div>
         <h1>인사기록카드 및 입사서약서 작성</h1>
         <p>단계별로 기본 정보 입력과 필수 입사 서약 및 전자서명을 진행해 주세요.</p>
       </header>
@@ -342,7 +345,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
 
         <form className="register-form" onSubmit={handleSubmit} noValidate>
           {currentStep === 1 && (
-            <div className="wizard-step-content" style={{ animation: 'fadeInSlideUp 0.4s ease' }}>
+            <div className="wizard-step-content">
               <section className="register-section welcome-section">
                 <h2>안녕하세요. 네이처요양병원 총무팀입니다.</h2>
                 <p>네이처요양병원 입사를 축하드립니다. 아래 입사 서류를 준비하여 제출해 주세요.</p>
@@ -558,7 +561,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
           )}
 
           {currentStep === 2 && (
-            <div className="wizard-step-content" style={{ animation: 'fadeInSlideUp 0.4s ease' }}>
+            <div className="wizard-step-content">
               <section className="register-section">
                 <h2 ref={stepHeadingRef} tabIndex={-1}>2단계: 학력·경력 및 자격사항</h2>
                 <p className="section-subguide">해당하는 사항을 자유롭게 기재해 주세요. (선택 입력)</p>
@@ -592,14 +595,14 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
           )}
 
           {currentStep === 3 && (
-            <div className="wizard-step-content" style={{ animation: 'fadeInSlideUp 0.4s ease' }}>
+            <div className="wizard-step-content">
               <section className="register-section">
                 <h2 ref={stepHeadingRef} tabIndex={-1}>3단계: 입사 필수 서류 확인 및 전자서명</h2>
                 <p className="consent-guide">
                   원내 규정에 따른 입사서류 3종과 접근권한 부여요청서를 모두 확인한 후, 하단에서 한 번만 전자서명해 주세요.
                 </p>
 
-                <div className="doc-selector" role="tablist" aria-label="입사 필수 서류 확인" style={{ marginBottom: '1.25rem' }}>
+                <div className="doc-selector" role="tablist" aria-label="입사 필수 서류 확인">
                   <button
                     type="button"
                     role="tab"
@@ -618,7 +621,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                     onClick={() => selectDocTab('training')}
                   >
                     <i className="ph-bold ph-shield-check" aria-hidden="true"></i>
-                    <span>안전보건교육 {!viewedDocs.training && ' (미확인 ⚠️)'}</span>
+                    <span>안전보건교육 {!viewedDocs.training && '(미확인)'}</span>
                   </button>
                   <button
                     type="button"
@@ -628,7 +631,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                     onClick={() => selectDocTab('privacy')}
                   >
                     <i className="ph-bold ph-lock-key" aria-hidden="true"></i>
-                    <span>개인정보서약서 {!viewedDocs.privacy && ' (미확인 ⚠️)'}</span>
+                    <span>개인정보서약서 {!viewedDocs.privacy && '(미확인)'}</span>
                   </button>
                   <button
                     type="button"
@@ -638,16 +641,18 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                     onClick={() => selectDocTab('access')}
                   >
                     <i className="ph-bold ph-identification-card" aria-hidden="true"></i>
-                    <span>접근권한 부여요청서 {!viewedDocs.access && ' (미확인 ⚠️)'}</span>
+                    <span>접근권한 부여요청서 {!viewedDocs.access && '(미확인)'}</span>
                   </button>
                 </div>
 
-                <div style={{ marginBottom: '1.5rem', backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                <div className="doc-preview-shell">
                   {activeDocTab === 'consent' && (
                     <div>
-                      <h3 style={{ color: '#047857', marginBottom: '0.75rem', fontSize: '1rem' }}>
-                        <i className="ph-fill ph-file-text" aria-hidden="true"></i> 개인정보 수집·이용 동의서 (전문)
-                      </h3>
+                      <div className="doc-preview-bar">
+                        <h3 className="doc-preview-title">
+                          <i className="ph-fill ph-file-text" aria-hidden="true"></i> 개인정보 수집·이용 동의서 (전문)
+                        </h3>
+                      </div>
                       <PrivacyConsentDocument name={formData.name} googleAppsScriptUrl={googleAppsScriptUrl} />
                     </div>
                   )}
@@ -655,7 +660,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                   {activeDocTab === 'training' && (
                     <div>
                       <div className="doc-preview-bar">
-                        <h3 style={{ color: '#047857', margin: 0, fontSize: '1rem' }}>
+                        <h3 className="doc-preview-title">
                           <i className="ph-fill ph-shield-check" aria-hidden="true"></i> 안전보건교육 (문서 미리보기)
                         </h3>
                         <a
@@ -667,17 +672,8 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                           <i className="ph-bold ph-arrow-square-out" aria-hidden="true" /> 크게 보기
                         </a>
                       </div>
-                      <div style={{
-                        padding: '0.85rem 1rem',
-                        marginBottom: '0.85rem',
-                        backgroundColor: '#ECFDF5',
-                        border: '1px solid #A7F3D0',
-                        borderRadius: '8px',
-                        color: '#065F46',
-                        fontSize: '0.88rem',
-                        lineHeight: '1.5'
-                      }}>
-                        <div style={{ fontWeight: '700', marginBottom: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <div className="doc-info-banner">
+                        <div className="doc-info-banner-title">
                           <i className="ph-fill ph-info" aria-hidden="true"></i> 신규 입사자 교육 안내
                         </div>
                         본 병원은 법정의무교육 및 신규직원 직무교육(산업안전보건교육 8시간, 배치전교육 15시간)을 전문 위탁교육기관인 <strong>(주)모두의교육그룹(모두의러닝)</strong>을 통해 진행하며, 수강 등록 및 이수 관리를 위해 최소한의 개인정보(성명, 연락처, 생년월일 등)가 위탁 처리됩니다.
@@ -689,7 +685,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                           title="안전보건교육 미리보기"
                           loading="lazy"
                           onLoad={() => setLoadedFrames((p) => ({ ...p, training: true }))}
-                          style={{ width: '100%', height: '420px', border: 'none', borderRadius: '8px' }}
                         />
                       </div>
                     </div>
@@ -698,7 +693,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                   {activeDocTab === 'privacy' && (
                     <div>
                       <div className="doc-preview-bar">
-                        <h3 style={{ color: '#047857', margin: 0, fontSize: '1rem' }}>
+                        <h3 className="doc-preview-title">
                           <i className="ph-fill ph-lock-key" aria-hidden="true"></i> 개인정보서약서 (문서 미리보기)
                         </h3>
                         <a
@@ -717,7 +712,6 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                           title="개인정보서약서 미리보기"
                           loading="lazy"
                           onLoad={() => setLoadedFrames((p) => ({ ...p, privacy: true }))}
-                          style={{ width: '100%', height: '420px', border: 'none', borderRadius: '8px' }}
                         />
                       </div>
                     </div>
@@ -735,7 +729,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                   )}
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
+                <div className="consent-check-stack">
                   <label className="consent-check">
                     <input
                       type="checkbox"
@@ -785,11 +779,11 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                 </div>
 
                 {allConsented ? (
-                  <div className="register-signature" style={{ animation: 'fadeInSlideUp 0.3s ease' }}>
-                    <h3 style={{ marginBottom: '0.75rem', color: '#0F766E', fontSize: '1rem' }}>
+                  <div className="register-signature">
+                    <h3>
                       <i className="ph-fill ph-pen-nib" aria-hidden="true"></i> 통합 전자서명 (1회 서명으로 입사서류 3종과 접근권한 요청서에 연결됩니다)
                     </h3>
-                    <div className="mode-selector signature-methods">
+                    <div className="mode-selector">
                       <button type="button" onClick={() => { setSigMethod('pc'); setSignature('') }} className={`mode-tab ${sigMethod === 'pc' ? 'active' : ''}`}>
                         <i className="ph ph-desktop" aria-hidden="true"></i> 직접 서명
                       </button>
@@ -813,8 +807,8 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                     )}
                   </div>
                 ) : (
-                  <div style={{ padding: '1rem', background: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', textAlign: 'center', color: '#475569' }}>
-                    <i className="ph-bold ph-info" aria-hidden="true" style={{ marginRight: '0.4rem', color: '#0F766E' }}></i>
+                  <div className="signature-gate-hint">
+                    <i className="ph-bold ph-info" aria-hidden="true"></i>{' '}
                     {!allDocsViewed
                       ? `미확인 서류 탭을 먼저 열어 확인해 주세요: ${unviewedDocLabels.join(', ')}`
                       : '위 4가지 필수 동의 항목에 모두 체크하시면 전자서명란이 열립니다.'}
@@ -837,7 +831,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                   className="btn-primary register-submit"
                   disabled={isSubmitting}
                 >
-                  {isSubmitting ? '제출 및 문서 생성 중...' : '인사기록카드 및 입사서약 최종 제출 📤'}
+                  {isSubmitting ? '제출 및 문서 생성 중...' : '인사기록카드 및 입사서약 최종 제출'}
                 </button>
               </div>
             </div>

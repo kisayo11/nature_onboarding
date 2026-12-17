@@ -274,7 +274,7 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
             <div className="welfare-grid">
               {welfare.map((item, idx) => (
                 <div className="welfare-card" key={`${item.title}-${idx}`}>
-                  <div className="welfare-icon" style={{ background: '#EFF6FF', color: '#2563EB' }}>
+                  <div className="welfare-icon">
                     <i className={`ph-fill ${item.icon || 'ph-gift'}`} aria-hidden="true"></i>
                   </div>
                   <div className="welfare-content">
@@ -288,40 +288,6 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
         )}
       </div>
     </div>
-  )
-}
-
-export const OjtGuideSection = ({ googleAppsScriptUrl, defaultOpen = false }) => {
-  const [isExpanded, setIsExpanded] = useState(defaultOpen)
-
-  return (
-    <article className={`step-card ojt-top-card visible ${isExpanded ? 'expanded' : 'collapsed'}`}>
-      <button
-        type="button"
-        className="step-header ojt-accordion-header"
-        aria-expanded={isExpanded}
-        onClick={() => setIsExpanded(!isExpanded)}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', textAlign: 'left', minWidth: 0 }}>
-          <div className="step-badge ojt-badge-top">OJT</div>
-          <div className="step-title-wrapper">
-            <h2 style={{ margin: 0, fontSize: '1.15rem', color: '#0F766E', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              🎉 네이처 요양병원 신규직원 퀵 가이드
-            </h2>
-          </div>
-        </div>
-        <span className="accordion-toggle-btn">
-          <span>{isExpanded ? '가이드 접기' : '가이드 펼쳐보기'}</span>
-          <i className={`ph-bold ${isExpanded ? 'ph-caret-up' : 'ph-caret-down'}`} aria-hidden="true" style={{ fontSize: '1.2rem' }}></i>
-        </span>
-      </button>
-
-      {isExpanded && (
-        <div className="step-body ojt-accordion-body" style={{ borderTop: '1px solid #CCFBF1', marginTop: '0.8rem', paddingTop: '1rem', animation: 'fadeIn 0.25s ease-out' }}>
-          <OjtGuideContent googleAppsScriptUrl={googleAppsScriptUrl} />
-        </div>
-      )}
-    </article>
   )
 }
 
@@ -369,8 +335,8 @@ const OjtGuideModal = ({ isOpen, onClose, googleAppsScriptUrl }) => {
     >
       <div className="ojt-modal-header">
         <div className="ojt-title-area">
-          <span className="ojt-badge">DYNAMIC OJT GUIDE</span>
-          <h1 id="ojt-modal-title">네이처요양병원 신규직원 퀵 가이드 📖</h1>
+          <span className="ojt-badge">NATURE OJT GUIDE</span>
+          <h1 id="ojt-modal-title">네이처요양병원 신규직원 퀵 가이드</h1>
         </div>
         <button type="button" className="ojt-close-btn" onClick={() => dialogRef.current?.close()} aria-label="닫기">
           <i className="ph-bold ph-x" aria-hidden="true"></i>
