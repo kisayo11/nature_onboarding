@@ -803,19 +803,25 @@ function findSignatureRegistrationEmployee(name, dept, birthKey) {
   const accessLookup = findAccessEmployee(name, dept);
   const privacyLookup = findPrivacyConsentEmployee(name, dept);
   const reviewLookup = findReviewSheetEmployee(name, dept);
-  const departmentMatches = accessLookup.matches.length
-    ? accessLookup.matches
-    : (privacyLookup.matches.length ? privacyLookup.matches : reviewLookup.matches);
-  const matches = departmentMatches.filter(function (record) {
-    return !record.birthKey || record.birthKey === birthKey;
+  const departmentMatches = accessLookup.matches.concat(privacyLookup.matches, reviewLookup.matches);
+  const distinctBirths = uniqueValues(departmentMatches.map(function (r) { return r.birthKey; }).filter(Boolean));
+  const isSameDeptHomonym = distinctBirths.length > 1;
+  const exactMatches = departmentMatches.filter(function (record) {
+    return record.birthKey && record.birthKey === birthKey;
   });
-  const accessRecords = matches.filter(function (record) { return record.sourceType === "access"; });
+  const matches = exactMatches.length
+    ? exactMatches
+    : departmentMatches.filter(function (record) { return !record.birthKey; });
+  const accessRecords = matches.filter(function (record) {
+    return record.sourceType === "access" && (record.birthKey === birthKey || !isSameDeptHomonym);
+  });
   return {
     matches: matches,
     departmentMatches: departmentMatches,
     accessRecords: accessRecords,
     accessNameMatches: accessLookup.nameMatches,
-    nameMatches: accessLookup.nameMatches.concat(privacyLookup.nameMatches, reviewLookup.nameMatches)
+    nameMatches: accessLookup.nameMatches.concat(privacyLookup.nameMatches, reviewLookup.nameMatches),
+    isSameDeptHomonym: isSameDeptHomonym
   };
 }
 
@@ -882,19 +888,22 @@ function recordAccessSignature(name, dept, birthKey, signatureUrl) {
     "타임스탬프", "이름", "표준부서", "생년월일6자리", "서명이미지"
   ]);
   const values = sheet.getDataRange().getDisplayValues();
-  const targetBirthKey = String(birthKey || "").replace(/[^0-9]/g, "").slice(0, 6);
+  const targetBirthKey = privacyBirthKey(birthKey);
   let rowNumber = 0;
   for (let i = 1; i < values.length; i++) {
-    if (normalizePersonName(values[i][1]) === normalizePersonName(name) &&
-        normalizeDepartment(values[i][2]) === normalizeDepartment(dept) &&
-        (!targetBirthKey || String(values[i][3] || "").replace(/[^0-9]/g, "").slice(0, 6) === targetBirthKey)) {
+    if (normalizePersonName(values[i][1]) !== normalizePersonName(name) ||
+        normalizeDepartment(values[i][2]) !== normalizeDepartment(dept)) continue;
+    const rowBirth = privacyBirthKey(values[i][3]);
+    if (targetBirthKey ? rowBirth === targetBirthKey : !rowBirth) {
       rowNumber = i + 1;
       break;
     }
   }
   const row = [new Date(), name, normalizeDepartment(dept), targetBirthKey, signatureUrl];
-  if (rowNumber) sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
-  else sheet.appendRow(row);
+  const writeRow = rowNumber || Math.max(sheet.getLastRow() + 1, 2);
+  // 2000년대생(00~09년생) 앞자리 0 유실을 막기 위해 생년월일 열을 텍스트 서식으로 고정
+  sheet.getRange(writeRow, 4).setNumberFormat("@");
+  sheet.getRange(writeRow, 1, 1, row.length).setValues([row]);
 }
 
 function defaultAccessRules() {
@@ -1271,12 +1280,13 @@ function employeeKey(name, dept) {
 }
 
 function buildEmployeeBirthIndex() {
-  const result = {};
+  const byKey = {};
   const add = function (name, dept, birthValue) {
     const birthKey = privacyBirthKey(birthValue);
     if (!normalizePersonName(name) || !normalizeDepartment(dept) || birthKey.length !== 6) return;
     const key = employeeKey(name, dept);
-    if (!result[key]) result[key] = birthKey;
+    if (!byKey[key]) byKey[key] = birthKey;
+    else if (byKey[key] !== birthKey) byKey[key] = "__AMBIGUOUS__";
   };
 
   const accessSpreadsheet = SpreadsheetApp.openById(ACCESS_SPREADSHEET_ID);
@@ -1303,6 +1313,11 @@ function buildEmployeeBirthIndex() {
   } catch (error) {
     Logger.log("접근권한 직원 생년월일 보완 조회 실패: " + error);
   }
+
+  const result = {};
+  Object.keys(byKey).forEach(function (key) {
+    if (byKey[key] !== "__AMBIGUOUS__") result[key] = byKey[key];
+  });
   return result;
 }
 
@@ -1628,11 +1643,21 @@ function refreshAccessSignatureStatuses() {
     groups.push({ sheet: sheet, records: records });
   });
 
+  const homonymNames = {};
+  const birthsByName = {};
+  allRecords.forEach(function (record) {
+    const nk = normalizePersonName(record.name);
+    if (!nk) return;
+    if (!birthsByName[nk]) birthsByName[nk] = [];
+    if (record.birthKey && birthsByName[nk].indexOf(record.birthKey) === -1) birthsByName[nk].push(record.birthKey);
+    if (birthsByName[nk].length > 1) homonymNames[nk] = true;
+  });
+
   const signatureIndex = buildAccessSignatureIndex(allRecords, { forceLegacyScan: true, cacheKey: "all" });
   groups.forEach(function (group) {
     const statuses = group.records.map(function (record) {
       if (!record) return [""];
-      const match = selectAccessSignature(record, signatureIndex);
+      const match = selectAccessSignature(record, signatureIndex, !!homonymNames[normalizePersonName(record.name)]);
       counts[match.status] = (counts[match.status] || 0) + 1;
       return [match.status];
     });
@@ -1776,7 +1801,9 @@ function cacheResolvedAccessSignatures(records, candidates, metadataById) {
   });
 
   if (additions.length) {
-    sheet.getRange(sheet.getLastRow() + 1, 1, additions.length, additions[0].length).setValues(additions);
+    const startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 4, additions.length, 1).setNumberFormat("@");
+    sheet.getRange(startRow, 1, additions.length, additions[0].length).setValues(additions);
   }
 }
 
@@ -1899,13 +1926,28 @@ function extractBirthKeyFromSignatureName(fileName) {
   return shortDate ? shortDate[1] : "";
 }
 
-function selectAccessSignature(record, candidates) {
+function selectAccessSignature(record, candidates, sameNameNeedsBirth) {
   const name = normalizePersonName(record.name);
   const dept = normalizeDepartment(record.dept);
   const nameMatches = candidates.filter(function (candidate) {
     return normalizePersonName(candidate.name) === name || candidate.normalizedTitle.indexOf(name) !== -1;
   });
   if (!nameMatches.length) return { status: "없음", candidate: null };
+
+  const distinctCandidateBirths = uniqueValues(nameMatches.map(function (c) { return c.birthKey; }).filter(Boolean));
+  const needsBirth = Boolean(sameNameNeedsBirth) || distinctCandidateBirths.length > 1;
+  if (needsBirth) {
+    if (!record.birthKey) return { status: "직원정보불일치", candidate: null };
+    const exactBirth = nameMatches.filter(function (candidate) { return candidate.birthKey === record.birthKey; });
+    if (!exactBirth.length) return { status: "직원정보불일치", candidate: null };
+    exactBirth.sort(function (a, b) {
+      const aDept = a.dept && normalizeDepartment(a.dept) === dept ? 1 : 0;
+      const bDept = b.dept && normalizeDepartment(b.dept) === dept ? 1 : 0;
+      if (aDept !== bDept) return bDept - aDept;
+      return b.modified - a.modified;
+    });
+    return { status: "있음", candidate: exactBirth[0] };
+  }
 
   const isDepartmentChange = record.requestType.indexOf("변경") !== -1 || record.reason.indexOf("부서변경") !== -1;
   const valid = nameMatches.filter(function (candidate) {
@@ -1947,9 +1989,18 @@ function generateAccessRequestArchive(year) {
       if (!record.birthKey) record.birthKey = birthIndex[employeeKey(record.name, record.dept)] || "";
       record.accessRule = resolveAccessRule(record.dept, record.job, ruleSheet);
     });
+    const homonymNames = {};
+    const birthsByName = {};
+    records.forEach(function (record) {
+      const nk = normalizePersonName(record.name);
+      if (!nk) return;
+      if (!birthsByName[nk]) birthsByName[nk] = [];
+      if (record.birthKey && birthsByName[nk].indexOf(record.birthKey) === -1) birthsByName[nk].push(record.birthKey);
+      if (birthsByName[nk].length > 1) homonymNames[nk] = true;
+    });
     const signatureIndex = buildAccessSignatureIndex(records, { cacheKey: "archive_" + String(year) });
     const signatureMatches = records.map(function (record) {
-      return selectAccessSignature(record, signatureIndex);
+      return selectAccessSignature(record, signatureIndex, !!homonymNames[normalizePersonName(record.name)]);
     });
     const statusByRow = {};
     const recordByRow = {};
@@ -2194,14 +2245,17 @@ function resolvePrivacyConsentRecords(years, options) {
 
 function buildPrivacyEmployeeBirthIndex() {
   const entries = {};
+  const allBirthsByName = {};
   const add = function (name, dept, birthValue, priority) {
     const nameKey = normalizePersonName(name);
     const deptKey = normalizeDepartment(dept);
     const birthKey = privacyBirthKey(birthValue);
     if (!nameKey || !birthKey) return;
+    if (!allBirthsByName[nameKey]) allBirthsByName[nameKey] = [];
+    if (allBirthsByName[nameKey].indexOf(birthKey) === -1) allBirthsByName[nameKey].push(birthKey);
     const key = nameKey + "|" + deptKey;
     if (!entries[key] || priority > entries[key].priority) {
-      entries[key] = { birthKey: birthKey, priority: priority };
+      entries[key] = { birthKey: birthKey, priority: priority, ambiguous: false };
     } else if (priority === entries[key].priority && entries[key].birthKey !== birthKey) {
       entries[key].ambiguous = true;
     }
@@ -2230,6 +2284,9 @@ function buildPrivacyEmployeeBirthIndex() {
   } catch (error) {
     Logger.log("개인정보동의서 생년월일 인사응답 조회 실패: " + error);
   }
+  buildPrivacyConsentRoster("").forEach(function (record) {
+    add(record.name, record.dept, record.birthKey, 2);
+  });
   const accessSpreadsheet = SpreadsheetApp.openById(ACCESS_SPREADSHEET_ID);
   accessSpreadsheet.getSheets().forEach(function (sheet) {
     if (!/^\d{4}$/.test(sheet.getName()) || sheet.getLastRow() < 2) return;
@@ -2241,15 +2298,21 @@ function buildPrivacyEmployeeBirthIndex() {
 
   const byEmployee = {};
   const byName = {};
+  const homonymNames = {};
+  Object.keys(allBirthsByName).forEach(function (nameKey) {
+    byName[nameKey] = allBirthsByName[nameKey].slice();
+    if (byName[nameKey].length > 1) homonymNames[nameKey] = true;
+  });
   Object.keys(entries).forEach(function (key) {
     const entry = entries[key];
-    if (entry.ambiguous) return;
-    byEmployee[key] = entry.birthKey;
     const nameKey = key.split("|")[0];
-    if (!byName[nameKey]) byName[nameKey] = [];
-    if (byName[nameKey].indexOf(entry.birthKey) === -1) byName[nameKey].push(entry.birthKey);
+    if (entry.ambiguous) {
+      homonymNames[nameKey] = true;
+      return;
+    }
+    byEmployee[key] = entry.birthKey;
   });
-  return { byEmployee: byEmployee, byName: byName };
+  return { byEmployee: byEmployee, byName: byName, homonymNames: homonymNames };
 }
 
 function privacyBirthKey(value) {
@@ -2257,13 +2320,33 @@ function privacyBirthKey(value) {
     return Utilities.formatDate(value, TIME_ZONE, "yyMMdd");
   }
   const text = String(value || "").trim();
-  const fullDate = text.match(/(?:19|20)(\d{2})\D*(\d{1,2})\D*(\d{1,2})/);
+  if (!text) return "";
+  // 휴대폰 번호(010/011/016/017/018/019)가 생년월일로 오인식되는 것을 차단
+  const digitsOnly = text.replace(/[^0-9]/g, "");
+  if (/^01[016789]\d{7,8}$/.test(digitsOnly)) return "";
+
+  // 1) 주민등록번호(YYMMDD-XXXXXXX)가 중간의 19/20 숫자로 인해 YYYY 날짜로 오파싱되지 않도록 우선 처리
+  const rrnMatch = text.match(/^(\d{6})[-\s]\d{7}$/);
+  if (rrnMatch && isPlausibleBirthKey(rrnMatch[1])) return rrnMatch[1];
+
+  // 2) 4자리 연도 날짜(YYYY-MM-DD / YYYY. M. D. / YYYY년 M월 D일 / YYYYMMDD)
+  const fullDate = text.match(/^(?:19|20)(\d{2})[-./\s년]+(\d{1,2})[-./\s월]+(\d{1,2})[\s.일]*$/);
   if (fullDate) {
     const candidate = fullDate[1] + ("0" + fullDate[2]).slice(-2) + ("0" + fullDate[3]).slice(-2);
     return isPlausibleBirthKey(candidate) ? candidate : "";
   }
-  const digits = text.replace(/[^0-9]/g, "");
-  const candidate = digits.slice(0, 6);
+  const compactFullDate = text.match(/^(?:19|20)(\d{2})(\d{2})(\d{2})$/);
+  if (compactFullDate) {
+    const candidate = compactFullDate[1] + compactFullDate[2] + compactFullDate[3];
+    return isPlausibleBirthKey(candidate) ? candidate : "";
+  }
+
+  // 3) Google Sheets 숫자 자동변환으로 앞자리 0이 잘린 2000년대생(3~5자리 정수) 복원
+  if (/^\d{3,5}(?:\.0+)?$/.test(text)) {
+    const padded = ("000000" + text.split(".")[0]).slice(-6);
+    return isPlausibleBirthKey(padded) ? padded : "";
+  }
+  const candidate = digitsOnly.slice(0, 6);
   return isPlausibleBirthKey(candidate) ? candidate : "";
 }
 
@@ -2383,22 +2466,31 @@ function selectPrivacyConsentSignature(record, candidates, sameNameNeedsBirth) {
   });
   if (!nameMatches.length) return { status: "없음", reason: "서명 파일 없음", candidate: null };
 
-  if (sameNameNeedsBirth && !record.birthKey) {
+  const distinctCandidateBirths = uniqueValues(nameMatches.map(function (c) { return c.birthKey; }).filter(Boolean));
+  const needsBirth = Boolean(sameNameNeedsBirth) || distinctCandidateBirths.length > 1;
+
+  if (needsBirth && !record.birthKey) {
     return { status: "직원정보불일치", reason: "동명이인 확인용 생년월일 없음", candidate: null };
   }
-  if (sameNameNeedsBirth) {
+  if (needsBirth) {
     const exactBirth = nameMatches.filter(function (candidate) { return candidate.birthKey === record.birthKey; });
     if (!exactBirth.length) {
       return { status: "직원정보불일치", reason: "동명이인 생년월일과 일치하는 서명 없음", candidate: null };
     }
-    exactBirth.sort(function (a, b) { return b.modified - a.modified; });
+    exactBirth.sort(function (a, b) {
+      const aDept = a.dept && normalizeDepartment(a.dept) === dept ? 1 : 0;
+      const bDept = b.dept && normalizeDepartment(b.dept) === dept ? 1 : 0;
+      if (aDept !== bDept) return bDept - aDept;
+      return b.modified - a.modified;
+    });
     return { status: "있음", reason: "", candidate: exactBirth[0] };
   }
 
   let valid = nameMatches;
   if (record.birthKey) {
+    const hasOtherBirthCandidate = nameMatches.some(function (c) { return c.birthKey && c.birthKey !== record.birthKey; });
     valid = nameMatches.filter(function (candidate) {
-      return !candidate.birthKey || candidate.birthKey === record.birthKey;
+      return hasOtherBirthCandidate ? candidate.birthKey === record.birthKey : (!candidate.birthKey || candidate.birthKey === record.birthKey);
     });
     if (!valid.length) {
       return { status: "직원정보불일치", reason: "생년월일과 일치하는 서명 없음", candidate: null };
@@ -3022,7 +3114,9 @@ function reviewBootstrapResponse(data) {
       job: emp.job,
       status: emp.status,
       hireDate: emp.hireDate,
-      resignDate: emp.resignDate
+      resignDate: emp.resignDate,
+      isHomonym: !!emp.isHomonym,
+      birthKey: emp.isHomonym ? (emp.birthKey || "") : ""
     };
   });
   return jsonResponse({
@@ -3034,6 +3128,11 @@ function reviewBootstrapResponse(data) {
     totalRows: Math.max(0, workspace.sheet.getLastRow() - 1),
     rows: readReviewSheetRowsForClient(workspace.sheet)
   });
+}
+
+function extractBirthHintFromNote(note) {
+  const match = String(note || "").match(/생년:(\d{6})/);
+  return match ? privacyBirthKey(match[1]) : "";
 }
 
 function reviewSubmitResponse(data) {
@@ -3049,7 +3148,7 @@ function reviewSubmitResponse(data) {
     const targetRowNumbers = [];
     const skippedNames = [];
     const existingValues = sheet.getLastRow() >= 2
-      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getDisplayValues()
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, REVIEW_HEADERS.length).getDisplayValues()
       : [];
     const extraMetaByRow = {};
 
@@ -3064,6 +3163,7 @@ function reviewSubmitResponse(data) {
       const dept = String(item.dept || "").trim();
       const job = String(item.job || "").trim();
       const memo = String(item.memo || "").trim();
+      const submittedBirth = privacyBirthKey(item.birth);
 
       let rowNumber = 0;
       let alreadyIssued = false;
@@ -3071,6 +3171,9 @@ function reviewSubmitResponse(data) {
         if (normalizeReviewType(existingValues[i][0]) === type &&
             normalizePersonName(existingValues[i][1]) === normalizePersonName(name) &&
             formatIsoDate(existingValues[i][4]) === effectiveIso) {
+          const existingBirth = extractBirthHintFromNote(existingValues[i][11]);
+          if (submittedBirth && existingBirth && existingBirth !== submittedBirth) continue;
+          if (!submittedBirth && dept && existingValues[i][2] && normalizeDepartment(existingValues[i][2]) !== normalizeDepartment(dept)) continue;
           if (String(existingValues[i][6] || "").trim() === "발급완료") {
             alreadyIssued = true;
             break;
@@ -3084,19 +3187,23 @@ function reviewSubmitResponse(data) {
         return;
       }
 
+      const initialNote = submittedBirth
+        ? upsertReviewNoteTag(memo, "생년:", "생년:" + submittedBirth)
+        : memo;
+
       if (!rowNumber) {
         rowNumber = Math.max(sheet.getLastRow() + 1, 2);
         sheet.getRange(rowNumber, 1, 1, 6).setValues([[type, name, dept, job, effectiveIso, requestIso]]);
-        if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
-        existingValues.push([type, name, dept, job, effectiveIso, requestIso, ""]);
+        if (initialNote) sheet.getRange(rowNumber, 12).setValue(initialNote);
+        existingValues.push([type, name, dept, job, effectiveIso, requestIso, "", "", "", "", "", initialNote]);
       } else {
         sheet.getRange(rowNumber, 3, 1, 4).setValues([[dept || existingValues[rowNumber - 2][2], job || existingValues[rowNumber - 2][3], effectiveIso, requestIso]]);
-        if (memo) sheet.getRange(rowNumber, 12).setValue(memo);
+        if (initialNote) sheet.getRange(rowNumber, 12).setValue(initialNote);
       }
 
       targetRowNumbers.push(rowNumber);
       extraMetaByRow[rowNumber] = {
-        birthKey: privacyBirthKey(item.birth),
+        birthKey: submittedBirth,
         phone: String(item.phone || "").trim(),
         memo: memo
       };
@@ -3183,17 +3290,26 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
       const extra = (extraMetaByRow && extraMetaByRow[entry.rowNumber]) || {};
       const type = normalizeReviewType(row[0]);
       const name = String(row[1] || "").trim();
-      const catalogMatch = findCatalogEmployee(catalogIndex, name, row[2]);
+      const rawNote = String(row[11] || "").trim();
+      const noteBirthHint = extractBirthHintFromNote(rawNote);
+      const hintBirth = extra.birthKey || noteBirthHint || "";
+      const catalogMatch = findCatalogEmployee(catalogIndex, name, row[2], hintBirth);
       const dept = String(row[2] || (catalogMatch ? catalogMatch.dept : "") || "").trim();
       const job = String(row[3] || (catalogMatch ? catalogMatch.job : "") || "").trim();
       const effectiveIso = formatIsoDate(row[4]);
       const requestIso = formatIsoDate(row[5]) || (effectiveIso ? previousWeekdayIso(effectiveIso) : "");
+      const nameKey = normalizePersonName(name);
       const empBirth = birthIndex.byEmployee[employeeKey(name, dept)] || "";
-      const nameBirths = birthIndex.byName[normalizePersonName(name)] || [];
-      const birthKey = extra.birthKey || (catalogMatch ? catalogMatch.birthKey : "") || empBirth || (nameBirths.length === 1 ? nameBirths[0] : "");
+      const nameBirths = birthIndex.byName[nameKey] || [];
+      const isHomonym = Boolean(
+        (birthIndex.homonymNames && birthIndex.homonymNames[nameKey]) ||
+        (catalogIndex.byName[nameKey] && catalogIndex.byName[nameKey].length > 1) ||
+        nameBirths.length > 1
+      );
+      const birthKey = hintBirth || (catalogMatch ? catalogMatch.birthKey : "") || empBirth || (!isHomonym && nameBirths.length === 1 ? nameBirths[0] : "");
       const phone = extra.phone || (catalogMatch ? catalogMatch.phone : "") || findPhoneByNameAndBirth(name, birthKey);
-      const rawNote = String(row[11] || "").trim();
-      const memo = extra.memo || (type === "변경" && rawNote && rawNote.indexOf("·") === -1 && rawNote.indexOf("오류") === -1 ? rawNote : "");
+      const cleanMemo = rawNote.replace(/생년:\d{6}/g, "").replace(/^\s*·\s*|\s*·\s*$/g, "").trim();
+      const memo = extra.memo || (type === "변경" && cleanMemo && cleanMemo.indexOf("·") === -1 && cleanMemo.indexOf("오류") === -1 ? cleanMemo : "");
       return {
         rowNumber: entry.rowNumber,
         type: type,
@@ -3205,7 +3321,7 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
         birthKey: birthKey,
         phone: phone,
         memo: memo,
-        isHomonym: nameBirths.length > 1
+        isHomonym: isHomonym
       };
     });
 
@@ -3235,7 +3351,10 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
 
       const sigMatch = selectPrivacyConsentSignature(item, signatureIndex, item.isHomonym);
       if (!sigMatch.candidate) {
-        markReviewRowStatus(sheet, item.rowNumber, "서명누락", PRIVACY_SIGNATURE_URL, sigMatch.reason || "서명 파일 없음", "#FEF2F2");
+        const missNote = item.isHomonym && item.birthKey
+          ? upsertReviewNoteTag(sigMatch.reason || "서명 파일 없음", "생년:", "생년:" + item.birthKey)
+          : (sigMatch.reason || "서명 파일 없음");
+        markReviewRowStatus(sheet, item.rowNumber, "서명누락", PRIVACY_SIGNATURE_URL, missNote, "#FEF2F2");
         summary.missingSig++;
         missingNames.push(item.name);
         return;
@@ -3266,7 +3385,7 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
         const notes = [];
 
         if (item.type === "입사") {
-          const existing = findExistingOnboardingEntry(onboardingIndex, item.name, item.birthKey, item.dept);
+          const existing = findExistingOnboardingEntry(onboardingIndex, item.name, item.birthKey, item.dept, item.isHomonym);
           const consentBaseName = buildReviewDocBaseName(item.type, item.name, item.dept, "개인정보수집이용동의서", item.effectiveIso);
           consentResult = existing
             ? copyExistingSubmittedPair(existing.consentPdfUrl, existing.consentDocUrl, consentBaseName, folders, createdFileIds)
@@ -3290,7 +3409,7 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
             notes.push("보안서약:재사용");
           }
         } else if (item.type === "퇴사") {
-          const existingOff = findExistingOffboardingEntry(offboardingIndex, item.name, item.effectiveIso, item.dept);
+          const existingOff = findExistingOffboardingEntry(offboardingIndex, item.name, item.effectiveIso, item.dept, item.isHomonym);
           const offPledgeBaseName = buildReviewDocBaseName(item.type, item.name, item.dept, "정보보호서약서(퇴사)", item.effectiveIso);
           pledgeResult = existingOff
             ? copyExistingSubmittedPair(existingOff.securityPdfUrl, "", offPledgeBaseName, folders, createdFileIds)
@@ -3324,6 +3443,7 @@ function processReviewSheetRowsUnlocked(workspace, targetRowNumbers, extraMetaBy
         };
         const accessResult = generateReviewAccessDocument(accessRecord, item.type, actionType, folders, createdFileIds);
         notes.push(`대장:${accessSync.year}-${accessSync.rowNumber}행`);
+        if (item.isHomonym && item.birthKey) notes.push(`생년:${item.birthKey}`);
 
         sheet.getRange(item.rowNumber, 7, 1, 2).setValues([["발급완료", ""]]);
         sheet.getRange(item.rowNumber, 9).setRichTextValue(buildDocLinkRichText(consentResult));
@@ -3559,10 +3679,15 @@ function buildExistingOnboardingDocIndex() {
   return entries;
 }
 
-function findExistingOnboardingEntry(entries, name, birthKey, dept) {
+function findExistingOnboardingEntry(entries, name, birthKey, dept, isHomonym) {
   const targetName = normalizePersonName(name);
-  const matches = entries.filter(function (entry) {
-    if (normalizePersonName(entry.name) !== targetName) return false;
+  const nameEntries = entries.filter(function (entry) {
+    return normalizePersonName(entry.name) === targetName;
+  });
+  const distinctBirths = uniqueValues(nameEntries.map(function (e) { return e.birthKey; }).filter(Boolean));
+  const needsBirth = Boolean(isHomonym) || distinctBirths.length > 1;
+  const matches = nameEntries.filter(function (entry) {
+    if (needsBirth) return !!(birthKey && entry.birthKey && entry.birthKey === birthKey);
     if (birthKey && entry.birthKey) return entry.birthKey === birthKey;
     return !dept || !entry.dept || normalizeDepartment(entry.dept) === normalizeDepartment(dept);
   });
@@ -3588,12 +3713,16 @@ function buildExistingOffboardingDocIndex() {
   return entries;
 }
 
-function findExistingOffboardingEntry(entries, name, effectiveIso, dept) {
+function findExistingOffboardingEntry(entries, name, effectiveIso, dept, isHomonym) {
   const targetName = normalizePersonName(name);
   const exact = entries.filter(function (entry) {
-    return normalizePersonName(entry.name) === targetName && entry.resignDate === effectiveIso;
+    return normalizePersonName(entry.name) === targetName &&
+      entry.resignDate === effectiveIso &&
+      (!isHomonym || !dept || !entry.dept || normalizeDepartment(entry.dept) === normalizeDepartment(dept));
   });
-  if (exact.length) return exact[exact.length - 1];
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1 && !isHomonym) return exact[exact.length - 1];
+  if (isHomonym) return null;
   const byDept = entries.filter(function (entry) {
     return normalizePersonName(entry.name) === targetName && normalizeDepartment(entry.dept) === normalizeDepartment(dept);
   });
@@ -3601,21 +3730,34 @@ function findExistingOffboardingEntry(entries, name, effectiveIso, dept) {
 }
 
 function buildReviewEmployeeCatalog() {
-  const byKey = {};
+  const list = [];
   const upsert = function (entry) {
     const name = String(entry.name || "").trim();
     if (!name) return;
-    const key = employeeKey(name, entry.dept || "");
-    const existing = byKey[key];
+    const empKey = employeeKey(name, entry.dept || "");
+    const birthKey = privacyBirthKey(entry.birthKey);
+    entry.birthKey = birthKey;
+
+    const sameEmp = list.filter(function (item) {
+      return employeeKey(item.name, item.dept || "") === empKey;
+    });
+    let existing = null;
+    if (birthKey) {
+      existing = sameEmp.filter(function (item) { return item.birthKey === birthKey; })[0] ||
+        (sameEmp.length === 1 && !sameEmp[0].birthKey ? sameEmp[0] : null);
+    } else if (sameEmp.length === 1) {
+      existing = sameEmp[0];
+    }
+
     if (!existing) {
-      byKey[key] = entry;
+      list.push(entry);
       return;
     }
     existing.dept = existing.dept || entry.dept;
     existing.job = existing.job || entry.job;
     existing.hireDate = existing.hireDate || entry.hireDate;
     existing.resignDate = existing.resignDate || entry.resignDate;
-    existing.birthKey = existing.birthKey || entry.birthKey;
+    existing.birthKey = existing.birthKey || birthKey;
     existing.phone = existing.phone || entry.phone;
     if (entry.status === "재직") existing.status = "재직";
   };
@@ -3684,9 +3826,20 @@ function buildReviewEmployeeCatalog() {
     });
   }
 
-  return Object.keys(byKey).map(function (k) { return byKey[k]; }).sort(function (a, b) {
+  const nameCounts = {};
+  list.forEach(function (item) {
+    const nk = normalizePersonName(item.name);
+    nameCounts[nk] = (nameCounts[nk] || 0) + 1;
+  });
+  list.forEach(function (item) {
+    item.isHomonym = (nameCounts[normalizePersonName(item.name)] || 0) > 1;
+  });
+
+  return list.sort(function (a, b) {
     if (a.status !== b.status) return a.status === "재직" ? -1 : 1;
-    return a.name.localeCompare(b.name, "ko");
+    const byNameCmp = a.name.localeCompare(b.name, "ko");
+    if (byNameCmp !== 0) return byNameCmp;
+    return String(a.birthKey || "").localeCompare(String(b.birthKey || ""));
   });
 }
 
@@ -3695,7 +3848,9 @@ function buildReviewEmployeeLookupIndex() {
   const byEmp = {};
   const byName = {};
   catalog.forEach(function (item) {
-    byEmp[employeeKey(item.name, item.dept)] = item;
+    const ek = employeeKey(item.name, item.dept);
+    if (!byEmp[ek]) byEmp[ek] = [];
+    byEmp[ek].push(item);
     const nameKey = normalizePersonName(item.name);
     if (!byName[nameKey]) byName[nameKey] = [];
     byName[nameKey].push(item);
@@ -3703,10 +3858,23 @@ function buildReviewEmployeeLookupIndex() {
   return { byEmp: byEmp, byName: byName };
 }
 
-function findCatalogEmployee(index, name, dept) {
-  if (dept && index.byEmp[employeeKey(name, dept)]) return index.byEmp[employeeKey(name, dept)];
-  const list = index.byName[normalizePersonName(name)] || [];
-  return list.length === 1 ? list[0] : null;
+function findCatalogEmployee(index, name, dept, birthKey) {
+  const targetBirth = privacyBirthKey(birthKey);
+  const nameList = index.byName[normalizePersonName(name)] || [];
+  if (targetBirth) {
+    const byBirth = nameList.filter(function (item) { return item.birthKey === targetBirth; });
+    if (byBirth.length === 1) return byBirth[0];
+    if (byBirth.length > 1 && dept) {
+      const byBirthDept = byBirth.filter(function (item) { return normalizeDepartment(item.dept) === normalizeDepartment(dept); });
+      if (byBirthDept.length === 1) return byBirthDept[0];
+    }
+  }
+  if (dept) {
+    const empList = index.byEmp[employeeKey(name, dept)] || [];
+    if (empList.length === 1) return empList[0];
+    if (empList.length > 1) return null; // 같은 부서 동명이인: 생년월일 없이 임의 선택 금지
+  }
+  return nameList.length === 1 ? nameList[0] : null;
 }
 
 function findReviewSheetEmployee(name, dept) {

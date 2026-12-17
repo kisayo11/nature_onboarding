@@ -212,4 +212,69 @@ assert.equal(loaderCalls, 1)
 assert.deepEqual(firstLoad, { ok: true, count: 33 })
 assert.deepEqual(secondLoad, { ok: true, count: 33 })
 
+// 13. privacyBirthKey: 휴대폰 번호 오인식 차단 및 앞자리 0 잘린 2000년대생 복원 검증
+assert.equal(context.privacyBirthKey('010-1234-5678'), '')
+assert.equal(context.privacyBirthKey('01012345678'), '')
+assert.equal(context.privacyBirthKey('011-987-6543'), '')
+assert.equal(context.privacyBirthKey('10512'), '010512')
+assert.equal(context.privacyBirthKey('10512.0'), '010512')
+assert.equal(context.privacyBirthKey('315'), '000315')
+assert.equal(context.privacyBirthKey('920415-2123456'), '920415')
+assert.equal(context.privacyBirthKey('820425-1234567'), '820425')
+assert.equal(context.privacyBirthKey('720415-2012345'), '720415')
+assert.equal(context.privacyBirthKey('9204152123456'), '920415')
+assert.equal(context.privacyBirthKey('1992-04-15'), '920415')
+assert.equal(context.privacyBirthKey('1992. 4. 5.'), '920405')
+assert.equal(context.privacyBirthKey('19920415'), '920415')
+
+// 14. 동명이인(같은 부서) 서명 겹침 방지 검증 (selectPrivacyConsentSignature & selectAccessSignature)
+const homonymCandidates = [
+  { id: 'SIG_69', name: '최간호', dept: '간호부', birthKey: '690101', normalizedTitle: '[서명]최간호_690101.png', modified: 2000 },
+  { id: 'SIG_72', name: '최간호', dept: '간호부', birthKey: '720505', normalizedTitle: '[서명]최간호_720505.png', modified: 1000 }
+]
+// sameNameNeedsBirth가 false로 와도 후보에 서로 다른 생년월일이 있으면 강제 구분
+const missBlankBirth = normalizeVm(context.selectPrivacyConsentSignature({ name: '최간호', dept: '간호부', birthKey: '' }, homonymCandidates, false))
+assert.equal(missBlankBirth.candidate, null)
+assert.match(missBlankBirth.reason, /동명이인/)
+
+const match72 = normalizeVm(context.selectPrivacyConsentSignature({ name: '최간호', dept: '간호부', birthKey: '720505' }, homonymCandidates, false))
+assert.equal(match72.candidate.id, 'SIG_72')
+
+const matchOther = normalizeVm(context.selectPrivacyConsentSignature({ name: '최간호', dept: '간호부', birthKey: '800303' }, homonymCandidates, false))
+assert.equal(matchOther.candidate, null)
+
+const accessBlank = normalizeVm(context.selectAccessSignature({ name: '최간호', dept: '간호부', birthKey: '', requestType: '접근권한 부여', reason: '입사' }, homonymCandidates))
+assert.equal(accessBlank.status, '직원정보불일치')
+assert.equal(accessBlank.candidate, null)
+
+const access72 = normalizeVm(context.selectAccessSignature({ name: '최간호', dept: '간호부', birthKey: '720505', requestType: '접근권한 부여', reason: '입사' }, homonymCandidates))
+assert.equal(access72.status, '있음')
+assert.equal(access72.candidate.id, 'SIG_72')
+
+// 15. 동명이인 기존 입사서류 오재사용 방지 및 카탈로그 조회 격리 검증
+const existingOnEntries = [
+  { name: '최간호', dept: '간호부', birthKey: '690101', privacyPdfUrl: 'pdf69', consentPdfUrl: 'con69' }
+]
+assert.equal(context.findExistingOnboardingEntry(existingOnEntries, '최간호', '720505', '간호부', true), null)
+assert.equal(context.findExistingOnboardingEntry(existingOnEntries, '최간호', '', '간호부', true), null)
+assert.equal(normalizeVm(context.findExistingOnboardingEntry(existingOnEntries, '최간호', '690101', '간호부', true)).privacyPdfUrl, 'pdf69')
+
+const fakeCatalogIndex = {
+  byEmp: {
+    '최간호|간호부': [
+      { name: '최간호', dept: '간호부', birthKey: '690101' },
+      { name: '최간호', dept: '간호부', birthKey: '720505' }
+    ]
+  },
+  byName: {
+    '최간호': [
+      { name: '최간호', dept: '간호부', birthKey: '690101' },
+      { name: '최간호', dept: '간호부', birthKey: '720505' }
+    ]
+  }
+}
+assert.equal(context.findCatalogEmployee(fakeCatalogIndex, '최간호', '간호부', ''), null)
+assert.equal(normalizeVm(context.findCatalogEmployee(fakeCatalogIndex, '최간호', '간호부', '720505')).birthKey, '720505')
+assert.equal(context.extractBirthHintFromNote('동의서:재사용 · 생년:720505 · 대장:2026-10행'), '720505')
+
 console.log('All review automation logic checks passed.')

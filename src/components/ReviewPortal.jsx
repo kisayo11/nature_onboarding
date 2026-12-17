@@ -50,6 +50,12 @@ const DocLinks = ({ label, doc }) => {
   )
 }
 
+const formatEmployeeOption = (emp) => {
+  if (!emp.isHomonym) return `${emp.name} (${emp.dept})`
+  const tag = emp.birthKey || (emp.hireDate ? `입사 ${emp.hireDate}` : '')
+  return `${emp.name} (${emp.dept}${tag ? ` · ${tag}` : ''})`
+}
+
 const ReviewPortal = () => {
   const [pinInput, setPinInput] = useState('')
   const [pin, setPin] = useState('')
@@ -95,16 +101,31 @@ const ReviewPortal = () => {
     if (saved) loadWorkspace(saved)
   }, [])
 
+  const isHomonymName = useMemo(() => {
+    const target = draft.name.trim()
+    if (!target) return false
+    const exact = employees.filter((e) => e.name === target)
+    return exact.length > 1 || exact.some((e) => e.isHomonym)
+  }, [employees, draft.name])
+
   const matchedEmployee = useMemo(() => {
     const target = draft.name.trim()
     if (!target) return null
     const exact = employees.filter((e) => e.name === target)
     if (exact.length === 1) return exact[0]
+    if (draft.birth.length === 6) {
+      const byBirth = exact.filter((e) => e.birthKey === draft.birth)
+      if (byBirth.length === 1) return byBirth[0]
+      if (byBirth.length > 1 && draft.dept.trim()) {
+        return byBirth.find((e) => e.dept === draft.dept.trim()) || null
+      }
+    }
     if (draft.dept.trim()) {
-      return exact.find((e) => e.dept === draft.dept.trim()) || null
+      const byDept = exact.filter((e) => e.dept === draft.dept.trim())
+      if (byDept.length === 1) return byDept[0]
     }
     return null
-  }, [employees, draft.name, draft.dept])
+  }, [employees, draft.name, draft.dept, draft.birth])
 
   const pendingCount = useMemo(
     () => rows.filter((row) => row.status !== '발급완료').length,
@@ -150,7 +171,7 @@ const ReviewPortal = () => {
   }
 
   const handleNameChange = (value) => {
-    const found = employees.find((e) => `${e.name} (${e.dept})` === value) ||
+    const found = employees.find((e) => formatEmployeeOption(e) === value) ||
       (employees.filter((e) => e.name === value.trim()).length === 1
         ? employees.find((e) => e.name === value.trim())
         : null)
@@ -169,6 +190,7 @@ const ReviewPortal = () => {
           dept: nextDept,
           sourceDept: found.dept || '',
           job: found.job || prev.job,
+          birth: found.birthKey || '',
           effectiveDate: autoDate,
           requestDate: autoDate ? previousWeekday(autoDate) : prev.requestDate,
           memo: nextMemo
@@ -176,7 +198,7 @@ const ReviewPortal = () => {
       })
       return
     }
-    setDraft((prev) => ({ ...prev, name: value, sourceDept: '' }))
+    setDraft((prev) => ({ ...prev, name: value, sourceDept: '', birth: '' }))
   }
 
   const handleDeptChange = (value) => {
@@ -222,6 +244,10 @@ const ReviewPortal = () => {
   const validateDraft = () => {
     if (!draft.name.trim() || !draft.dept.trim() || !draft.effectiveDate) {
       alert('이름, 부서, 기준일을 모두 입력해 주세요.')
+      return false
+    }
+    if (isHomonymName && !/^\d{6}$/.test(draft.birth)) {
+      alert('동명이인이 존재합니다. 서명 겹침 방지를 위해 목록에서 생년월일이 표시된 대상자를 선택하거나 생년월일 6자리를 입력해 주세요.')
       return false
     }
     return true
@@ -426,8 +452,8 @@ const ReviewPortal = () => {
               />
               <datalist id="review-emp-list">
                 {employees.map((e, idx) => (
-                  <option key={`${e.name}-${e.dept}-${idx}`} value={`${e.name} (${e.dept})`}>
-                    {`${e.status} · ${e.job || ''}`}
+                  <option key={`${e.name}-${e.dept}-${e.birthKey || idx}`} value={formatEmployeeOption(e)}>
+                    {`${e.status} · ${e.job || ''}${e.isHomonym && e.hireDate ? ` · 입사 ${e.hireDate}` : ''}`}
                   </option>
                 ))}
               </datalist>
@@ -485,30 +511,33 @@ const ReviewPortal = () => {
               </div>
             )}
 
+            {(isHomonymName || (draft.type === '입사' && !matchedEmployee && draft.name.trim())) && (
+              <div className="form-group">
+                <label htmlFor="rv-birth">
+                  {isHomonymName ? '생년월일 6자리 (동명이인 구분 필수) *' : '생년월일 6자리 (미등록 신규자용)'}
+                </label>
+                <input
+                  id="rv-birth"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={draft.birth}
+                  onChange={(e) => setDraft((p) => ({ ...p, birth: e.target.value.replace(/[^0-9]/g, '').slice(0, 6) }))}
+                  placeholder="예: 950101"
+                />
+              </div>
+            )}
+
             {draft.type === '입사' && !matchedEmployee && draft.name.trim() && (
-              <>
-                <div className="form-group">
-                  <label htmlFor="rv-birth">생년월일 6자리 (미등록 신규자용)</label>
-                  <input
-                    id="rv-birth"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={draft.birth}
-                    onChange={(e) => setDraft((p) => ({ ...p, birth: e.target.value.replace(/[^0-9]/g, '').slice(0, 6) }))}
-                    placeholder="예: 950101"
-                  />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="rv-phone">연락처 (미등록 신규자용)</label>
-                  <input
-                    id="rv-phone"
-                    type="tel"
-                    value={draft.phone}
-                    onChange={(e) => setDraft((p) => ({ ...p, phone: e.target.value }))}
-                    placeholder="예: 010-0000-0000"
-                  />
-                </div>
-              </>
+              <div className="form-group">
+                <label htmlFor="rv-phone">연락처 (미등록 신규자용)</label>
+                <input
+                  id="rv-phone"
+                  type="tel"
+                  value={draft.phone}
+                  onChange={(e) => setDraft((p) => ({ ...p, phone: e.target.value }))}
+                  placeholder="예: 010-0000-0000"
+                />
+              </div>
             )}
           </div>
 
@@ -532,7 +561,7 @@ const ReviewPortal = () => {
                 {queue.map((item, idx) => (
                   <li key={`${item.name}-${idx}`}>
                     <span>
-                      <strong>[{item.type}]</strong> {item.name} ({item.dept}{item.job ? ` / ${item.job}` : ''}) · 기준일 {item.effectiveDate}
+                      <strong>[{item.type}]</strong> {item.name} ({item.dept}{item.job ? ` / ${item.job}` : ''}{item.birth ? ` · ${item.birth}` : ''}) · 기준일 {item.effectiveDate}
                     </span>
                     <button type="button" className="review-remove-btn" onClick={() => removeFromQueue(idx)} aria-label={`${item.name} 삭제`}>
                       삭제
