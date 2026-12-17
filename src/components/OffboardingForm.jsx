@@ -276,6 +276,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                 <input
                   type="checkbox"
                   id="checkCard"
+                  name="checkCard"
                   checked={formData.checkCard}
                   onChange={handleInputChange}
                   required
@@ -286,6 +287,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                 <input
                   type="checkbox"
                   id="checkUniform"
+                  name="checkUniform"
                   checked={formData.checkUniform}
                   onChange={handleInputChange}
                   required
@@ -296,6 +298,7 @@ const OffboardingForm = ({ googleAppsScriptUrl, selfService = false }) => {
                 <input
                   type="checkbox"
                   id="checkIrp"
+                  name="checkIrp"
                   checked={formData.checkIrp}
                   onChange={handleInputChange}
                   required

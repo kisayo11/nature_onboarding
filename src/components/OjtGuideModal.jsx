@@ -177,6 +177,8 @@ export const OjtGuideContent = ({ googleAppsScriptUrl }) => {
             <search className="ojt-search-box">
               <i className="ph-bold ph-magnifying-glass" aria-hidden="true"></i>
               <input
+                id="ojt-search"
+                name="ojtSearch"
                 type="search"
                 aria-label="내선번호 및 담당자 검색"
                 placeholder="부서, 담당자 이름, 내선번호 빠른 검색 (예: 원무, 905)"

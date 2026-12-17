@@ -95,16 +95,17 @@ const AccessSignatureView = ({ googleAppsScriptUrl, embedded = false }) => {
       <form onSubmit={handleLookup} className="step-card visible" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
         <div className="form-group">
           <label htmlFor="access-name">이름</label>
-          <input id="access-name" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(employee)} autoComplete="off" />
+          <input id="access-name" name="name" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(employee)} autoComplete="off" />
         </div>
         <div className="form-group">
           <label htmlFor="access-dept">부서</label>
-          <input id="access-dept" value={dept} onChange={(event) => setDept(event.target.value)} disabled={Boolean(employee)} autoComplete="off" placeholder="예: 간호부, 원무과, 재활치료센터" />
+          <input id="access-dept" name="dept" value={dept} onChange={(event) => setDept(event.target.value)} disabled={Boolean(employee)} autoComplete="off" placeholder="예: 간호부, 원무과, 재활치료센터" />
         </div>
         <div className="form-group">
           <label htmlFor="access-birth">생년월일 6자리</label>
           <input
             id="access-birth"
+            name="birth"
             value={birth}
             onChange={(event) => setBirth(event.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
             disabled={Boolean(employee)}

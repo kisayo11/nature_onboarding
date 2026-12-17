@@ -739,6 +739,7 @@ const RegistrationForm = ({ googleAppsScriptUrl }) => {
                   <label className="consent-check">
                     <input
                       type="checkbox"
+                      name="privacyConsent"
                       checked={formData.privacyConsent === '동의함'}
                       onChange={(event) => {
                         setFormData((current) => ({ ...current, privacyConsent: event.target.checked ? '동의함' : '' }))

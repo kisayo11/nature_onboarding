@@ -31,7 +31,6 @@
 
 body {
     background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 50%, #dcfce7 100%);
-    background-attachment: fixed;
     color: var(--text-main);
     line-height: 1.6;
     min-height: 100vh;
@@ -194,8 +193,8 @@ body {
     transform: translateY(0);
 }
 
-.step-card:hover {
-    transform: translateY(-5px) scale(1.01);
+.step-card:not(:has(form)):not(:has(canvas)):hover {
+    transform: translateY(-3px);
     box-shadow: 0 15px 35px 0 rgba(31, 38, 135, 0.12);
 }
 
@@ -538,21 +537,6 @@ body {
   background: #ecfdf5;
 }
 
-.register-details {
-  animation: registerDetailsOpen 0.35s ease-out;
-}
-
-@keyframes registerDetailsOpen {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 .register-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -684,12 +668,6 @@ body {
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   background: white;
-}
-
-.sms-sign-button {
-  width: auto;
-  margin: 1rem auto;
-  border: 0;
 }
 
 .remote-sign-panel .signature-ready {
@@ -1161,36 +1139,7 @@ body {
     .info-box {
         padding: 1rem;
     }
-    
-    .signature-pad-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 0.75rem;
-}
 
-.signature-pad-label {
-    color: #047857;
-    font-weight: 700;
-    font-size: 0.9rem;
-    line-height: 1.4;
-}
-
-.signature-clear-btn {
-    font-size: 0.8rem;
-    padding: 4px 10px;
-    border-radius: 6px;
-    border: 1px solid #cbd5e1;
-    background-color: #f8fafc;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-
-.signature-pad {
-        height: 160px; /* 모바일에서 손가락 드로잉 영역 비율 조정 */
-    }
-    
     .offboarding-notice {
         padding: 0.75rem;
         margin-bottom: 1rem;
@@ -1267,29 +1216,7 @@ body {
     word-break: keep-all;
 }
 
-/* --- OJT Quick Guide Banner Button & Modal Styling --- */
-.ojt-banner-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    background: linear-gradient(135deg, #0F766E, #0D9488);
-    color: #ffffff;
-    font-weight: 700;
-    font-size: 0.95rem;
-    padding: 0.75rem 1.4rem;
-    border-radius: 50px;
-    border: none;
-    cursor: pointer;
-    box-shadow: 0 4px 15px rgba(15, 118, 110, 0.3);
-    transition: all 0.25s ease;
-}
-
-.ojt-banner-btn:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 25px rgba(15, 118, 110, 0.45);
-    background: linear-gradient(135deg, #0D9488, #14B8A6);
-}
-
+/* --- OJT Quick Guide Dialog Styling --- */
 dialog.ojt-dialog {
     margin: auto;
     padding: 0;
@@ -1791,7 +1718,6 @@ dialog.ojt-dialog::backdrop {
     font-size: 0.78rem;
     color: #0284C7;
     font-weight: 600;
-    animation: pulse 1.5s infinite;
 }
 
 .ojt-inner-wrapper {
@@ -2550,4 +2476,20 @@ dialog.ojt-dialog::backdrop {
     min-height: 45vh;
     color: #475569;
     font-weight: 600;
+    text-align: center;
+    padding: 1.5rem;
+}
+
+:is(button, a, input, select, textarea, [tabindex="0"]):focus-visible {
+    outline: 3px solid #0F766E;
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .header,
+    .step-card,
+    dialog.ojt-dialog[open] {
+        animation: none !important;
+        transition: none !important;
+    }
 }

@@ -401,6 +401,7 @@ const ReviewPortal = () => {
             <label htmlFor="review-pin">접속 PIN</label>
             <input
               id="review-pin"
+              name="pin"
               type="password"
               inputMode="numeric"
               autoComplete="current-password"
@@ -643,6 +644,8 @@ const ReviewPortal = () => {
             </div>
             <div className="review-filters">
               <select
+                id="rv-month-filter"
+                name="monthFilter"
                 aria-label="월별 필터"
                 value={monthFilter}
                 onChange={(e) => setMonthFilter(e.target.value)}
@@ -653,6 +656,8 @@ const ReviewPortal = () => {
                 ))}
               </select>
               <input
+                id="rv-search"
+                name="searchQuery"
                 type="search"
                 aria-label="이름 또는 부서 검색"
                 value={searchQuery}

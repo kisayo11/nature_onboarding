@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useEffect } from 'react'
+import React, { Component, Suspense, lazy, useState, useEffect } from 'react'
 import OjtGuideModal, { OjtGuideSection } from './components/OjtGuideModal'
 import { GOOGLE_APPS_SCRIPT_URL } from './config/api'
 
@@ -7,6 +7,35 @@ const MobileSignView = lazy(() => import('./components/MobileSignView'))
 const RegistrationForm = lazy(() => import('./components/RegistrationForm'))
 const AccessSignatureView = lazy(() => import('./components/AccessSignatureView'))
 const ReviewPortal = lazy(() => import('./components/ReviewPortal'))
+
+class ViewErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false }
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error) {
+    console.error('화면 로딩 중 오류:', error)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <main className="view-loading-fallback" role="alert">
+          <p>화면을 불러오는 중 오류가 발생했습니다. 새 버전이 배포되었거나 네트워크가 불안정할 수 있습니다.</p>
+          <button type="button" className="btn-primary" style={{ maxWidth: '240px' }} onClick={() => window.location.reload()}>
+            페이지 새로고침
+          </button>
+        </main>
+      )
+    }
+    return this.props.children
+  }
+}
 
 const ViewFallback = () => (
   <div className="view-loading-fallback" role="status" aria-live="polite">
@@ -80,42 +109,52 @@ const App = () => {
 
   if (view === 'mobile-sign') {
     return (
-      <Suspense fallback={<ViewFallback />}>
-        <MobileSignView googleAppsScriptUrl={googleAppsScriptUrl} />
-      </Suspense>
+      <ViewErrorBoundary>
+        <Suspense fallback={<ViewFallback />}>
+          <MobileSignView googleAppsScriptUrl={googleAppsScriptUrl} />
+        </Suspense>
+      </ViewErrorBoundary>
     )
   }
 
   if (view === 'register') {
     return (
-      <Suspense fallback={<ViewFallback />}>
-        <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
-      </Suspense>
+      <ViewErrorBoundary>
+        <Suspense fallback={<ViewFallback />}>
+          <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
+        </Suspense>
+      </ViewErrorBoundary>
     )
   }
 
   if (view === 'access-signature') {
     return (
-      <Suspense fallback={<ViewFallback />}>
-        <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} />
-      </Suspense>
+      <ViewErrorBoundary>
+        <Suspense fallback={<ViewFallback />}>
+          <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} />
+        </Suspense>
+      </ViewErrorBoundary>
     )
   }
 
   if (view === 'review') {
     return (
-      <Suspense fallback={<ViewFallback />}>
-        <ReviewPortal />
-      </Suspense>
+      <ViewErrorBoundary>
+        <Suspense fallback={<ViewFallback />}>
+          <ReviewPortal />
+        </Suspense>
+      </ViewErrorBoundary>
     )
   }
 
   if (view === 'self-service') {
     if (mode === 'onboarding') {
       return (
-        <Suspense fallback={<ViewFallback />}>
-          <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
-        </Suspense>
+        <ViewErrorBoundary>
+          <Suspense fallback={<ViewFallback />}>
+            <RegistrationForm googleAppsScriptUrl={googleAppsScriptUrl} />
+          </Suspense>
+        </ViewErrorBoundary>
       )
     }
     return (
@@ -128,9 +167,11 @@ const App = () => {
           <p>모바일 서명 및 제출을 위한 비대면 작성 페이지입니다.</p>
         </header>
         <main style={{ padding: '1rem', maxWidth: '600px', margin: '0 auto' }}>
-          <Suspense fallback={<ViewFallback />}>
-            <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} selfService={true} />
-          </Suspense>
+          <ViewErrorBoundary>
+            <Suspense fallback={<ViewFallback />}>
+              <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} selfService={true} />
+            </Suspense>
+          </ViewErrorBoundary>
         </main>
       </div>
     )
@@ -187,26 +228,9 @@ const App = () => {
                 </ul>
                 <div className="action-group">
                   <a href="?view=register" className="btn-primary">
-                    <i className="ph-bold ph-pencil-simple"></i> 인사기록카드 및 입사서약 작성
+                    <i className="ph-bold ph-pencil-simple" aria-hidden="true"></i> 인사기록카드 및 입사서약 작성
                   </a>
                   <span className="url-hint">웹에서 바로 작성 및 서명할 수 있습니다.</span>
-                </div>
-              </div>
-            </article>
-
-            <article className="step-card visible">
-              <div className="step-header">
-                <div className="step-badge"><i className="ph-bold ph-signature" /></div>
-                <div className="step-title-wrapper">
-                  <h2>접근권한 요청서 서명 등록</h2>
-                  <p className="step-desc">담당자 확인 아래 이름과 부서를 조회한 뒤 서명합니다.</p>
-                </div>
-              </div>
-              <div className="step-body">
-                <div className="action-group">
-                  <a href="?view=access-signature" className="btn-primary">
-                    <i className="ph-bold ph-pen-nib" /> 접근권한 서명 등록
-                  </a>
                 </div>
               </div>
             </article>
@@ -332,13 +356,17 @@ const App = () => {
           </>
         ) : mode === 'offboarding' ? (
           /* Offboarding (Only Form is shown for clean Offboarding flow) */
-          <Suspense fallback={<ViewFallback />}>
-            <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} />
-          </Suspense>
+          <ViewErrorBoundary>
+            <Suspense fallback={<ViewFallback />}>
+              <OffboardingForm googleAppsScriptUrl={googleAppsScriptUrl} />
+            </Suspense>
+          </ViewErrorBoundary>
         ) : (
-          <Suspense fallback={<ViewFallback />}>
-            <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} embedded={true} />
-          </Suspense>
+          <ViewErrorBoundary>
+            <Suspense fallback={<ViewFallback />}>
+              <AccessSignatureView googleAppsScriptUrl={googleAppsScriptUrl} embedded={true} />
+            </Suspense>
+          </ViewErrorBoundary>
         )}
       </main>
 
