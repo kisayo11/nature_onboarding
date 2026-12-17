@@ -646,22 +646,10 @@ function doPost(e) {
     if (data.action === "reviewRetryPending") return reviewRetryPendingResponse(data);
     if (data.action === "reviewSyncPdf") return reviewSyncPdfResponse(data);
     if (data.action === "reviewDeleteRow") return reviewDeleteRowResponse(data);
-    if (data.action === "accessGenerateDoc") return accessGenerateDocResponse(data);
     return processSubmission(data);
   } catch (error) {
     return errorResponse(error);
   }
-}
-
-function accessGenerateDocResponse(data) {
-  assertReviewPin(data.pin, "sheet");
-  const year = String(data.year || "").trim();
-  const rowNumber = Number(data.rowNumber);
-  if (!/^20\d{2}$/.test(year) || !Number.isInteger(rowNumber) || rowNumber < 2) {
-    throw new Error("연도(예: 2026)와 2행 이후의 행 번호가 필요합니다.");
-  }
-  const result = generateAccessRequestDocument(year, rowNumber);
-  return jsonResponse({ result: "success", name: result.name, docUrl: result.docUrl, year: result.year, rowNumber: result.rowNumber });
 }
 
 function registerEmployee(data) {
@@ -2218,53 +2206,6 @@ function generateAccessRequestArchive(year) {
   }
 }
 
-function generateAccessRequestDocument(year, rowNumber) {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) throw new Error("다른 요청서 생성 작업이 진행 중입니다.");
-  try {
-    const spreadsheet = SpreadsheetApp.openById(ACCESS_SPREADSHEET_ID);
-    const sheet = spreadsheet.getSheetByName(String(year));
-    if (!sheet) throw new Error(`${year}년 시트를 찾을 수 없습니다.`);
-    ensureAccessYearSheetLayout(sheet);
-    if (rowNumber < 2 || rowNumber > sheet.getLastRow()) throw new Error(`${year}년 ${rowNumber}행을 찾을 수 없습니다.`);
-
-    const row = sheet.getRange(rowNumber, 1, 1, ACCESS_STATUS_COLUMN).getDisplayValues()[0];
-    const record = accessRowRecord(sheet, rowNumber, row);
-    if (!record.name) throw new Error(`${year}년 ${rowNumber}행에 직원명이 없습니다.`);
-    record.requester = accessRequesterNameForDate(record.requestDate || record.date);
-    record.accessRule = resolveAccessRule(record.dept, record.job, ensureAccessRuleSheet(spreadsheet));
-    sheet.getRange(rowNumber, ACCESS_REQUESTER_COLUMN).setValue(record.requester);
-    sheet.getRange(rowNumber, ACCESS_RULE_START_COLUMN, 1, ACCESS_RULE_HEADERS.length)
-      .setValues([accessRuleColumnValues(record.accessRule)]);
-
-    const outputFolder = getAccessIndividualFolder(String(year));
-    const createdAt = Utilities.formatDate(new Date(), TIME_ZONE, "yyyyMMdd_HHmmss");
-    const sequence = String(row[0] || rowNumber).trim();
-    const baseName = `${year}년 접근권한 요청서_${sequence}_${sanitizeFileName(record.name)}_${createdAt}`;
-    const docFile = DriveApp.getFileById(ACCESS_TEMPLATE_ID).makeCopy(baseName, outputFolder);
-    const outputDoc = DocumentApp.openById(docFile.getId());
-    const outputBody = outputDoc.getBody();
-    const pageTable = getFirstBodyTable(outputBody);
-    if (!pageTable) throw new Error("접근권한 요청서 템플릿의 본문 표를 찾을 수 없습니다.");
-    populateAccessRequestPage(pageTable, record, getAccessRequesterSignatureCandidate(record.requester), {});
-    const hasUnreplaced = /\{\{[^}]+\}\}/.test(outputBody.getText());
-    outputDoc.saveAndClose();
-    if (hasUnreplaced) {
-      trashFiles([docFile.getId()]);
-      throw new Error("접근권한 요청서에 치환되지 않은 템플릿 태그가 남아 있습니다.");
-    }
-
-    ensureLogSheet(getSpreadsheet()).appendRow([
-      Utilities.getUuid(), new Date(), new Date(), `${record.name} 접근권한`, "행별 개별", "완료", "Google Doc 생성",
-      "", docFile.getId(), "", "", "", ""
-    ]);
-    SpreadsheetApp.flush();
-    return { name: baseName, docUrl: docFile.getUrl(), rowNumber: rowNumber, year: String(year) };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
 function getAccessRequesterSignatureCandidate(requesterName) {
   const name = requesterName === ACCESS_PREVIOUS_REQUESTER_NAME ? ACCESS_PREVIOUS_REQUESTER_NAME : ACCESS_REQUESTER_NAME;
   const fileId = name === ACCESS_PREVIOUS_REQUESTER_NAME
@@ -2819,10 +2760,6 @@ function getAccessArchiveFolder(year) {
   const documents = getOrCreateFolder(root, "02_서류보관");
   const access = getOrCreateFolder(documents, "접근권한 요청서");
   return getOrCreateFolder(access, year + "년");
-}
-
-function getAccessIndividualFolder(year) {
-  return getOrCreateFolder(getAccessArchiveFolder(year), "개별 GDoc");
 }
 
 function getFirstBodyTable(body) {

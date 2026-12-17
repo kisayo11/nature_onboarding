@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "check:gas": "node --check backend_script.js && node --check access_sheet_script.js && node --check review_sheet_script.js",
+    "check:gas": "node --check backend_script.js && node --check review_sheet_script.js",
     "build": "vite build",
     "preview": "vite preview"
   },
